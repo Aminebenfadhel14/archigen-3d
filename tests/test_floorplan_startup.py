@@ -5,6 +5,7 @@ from types import SimpleNamespace
 
 
 def test_warmup_uses_request_pipeline_before_optional_furniture(monkeypatch):
+    monkeypatch.setenv('ARCHIGEN_PREWARM_FURNITURE','1')
     from backend.app import main
     from src.furniture.image_to_3d import ImageTo3DGenerator
 

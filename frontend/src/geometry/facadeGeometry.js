@@ -23,8 +23,22 @@ export function facadeOpeningPosition(opening, frame) {
   return [frame.origin[0] + frame.direction[0] * s, frame.origin[1] + frame.direction[1] * s];
 }
 
+export function fitFacadeSurface(frame, run) {
+  if (!run) return frame;
+  const project = ([x, z], [a, b]) => (x - frame.origin[0]) * a + (z - frame.origin[1]) * b;
+  const length = Math.hypot(run.end[0] - run.start[0], run.end[1] - run.start[1]);
+  if (Math.abs(project(run.end, frame.direction) - project(run.start, frame.direction)) < .99 * length) return frame;
+  const face = project(run.start, frame.outward) + run.thickness / 2;
+  const across = [...run.outline, ...run.corners].filter(point => project(point, frame.outward) >= face - .004);
+  if (across.length < 2) return frame;
+  const along = across.map(point => project(point, frame.direction));
+  return { ...frame, origin: frame.origin.map((value, i) => value + face * frame.outward[i]),
+    start_m: Math.max(0, Math.min(...along)), end_m: Math.min(frame.length_m, Math.max(...along)) };
+}
+
 export function createFacadeGeometry(frame, bounds, height, centerX = 0, centerZ = 0, openings = []) {
   const length = frame.length_m;
+  const start = frame.start_m ?? 0, end = frame.end_m ?? length;
   // A dedicated cladding face avoids painting the facade onto wall end caps,
   // interior faces, or applying default ExtrudeGeometry's world-unit UVs.
   const geometry = new THREE.BufferGeometry();
@@ -35,19 +49,19 @@ export function createFacadeGeometry(frame, bounds, height, centerX = 0, centerZ
     uvs.push(bounds.u_min + (bounds.u_max - bounds.u_min) * s / length,
       bounds.v_min + (bounds.v_max - bounds.v_min) * y / height);
   };
-  [[0, 0], [length, 0], [length, height], [0, height]].forEach(([s, y]) => addVertex(s, y));
+  const indices = [];
+  if (end > start) [[start, 0], [end, 0], [end, height], [start, height]].forEach(([s, y]) => addVertex(s, y));
   const holes = openings.map(op => ({
-    left: Math.max(0, op.position_along_wall_m - op.width_m / 2),
-    right: Math.min(length, op.position_along_wall_m + op.width_m / 2),
+    left: Math.max(start, op.position_along_wall_m - op.width_m / 2),
+    right: Math.min(end, op.position_along_wall_m + op.width_m / 2),
     bottom: Math.max(0, op.sill_m), top: Math.min(height, op.sill_m + op.height_m),
   })).filter(hole => hole.right > hole.left && hole.top > hole.bottom);
-  const indices = [];
-  if (!holes.length) {
+  if (positions.length && !holes.length) {
     indices.push(0, 1, 2, 0, 2, 3);
-  } else {
-    const breaks = (max, values) => [...new Set([0, max, ...values])].sort((a, b) => a - b);
-    const xs = breaks(length, holes.flatMap(hole => [hole.left, hole.right]));
-    const ys = breaks(height, holes.flatMap(hole => [hole.bottom, hole.top]));
+  } else if (positions.length) {
+    const breaks = (min, max, values) => [...new Set([min, max, ...values])].sort((a, b) => a - b);
+    const xs = breaks(start, end, holes.flatMap(hole => [hole.left, hole.right]));
+    const ys = breaks(0, height, holes.flatMap(hole => [hole.bottom, hole.top]));
     for (let i = 1; i < xs.length; i++) {
       for (let j = 1; j < ys.length; j++) {
         const [x0, x1] = xs.slice(i - 1, i + 1), [y0, y1] = ys.slice(j - 1, j + 1);

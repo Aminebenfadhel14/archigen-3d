@@ -155,19 +155,27 @@ class FacadeBridge:
         onnx_model_path: str = "models/saved/generator_perceptual_ema.onnx",
         pytorch_model_path: str = "models/saved/generator_perceptual_ema_best.pth",
         prefer_cuda: bool = True,
-        enhance_textures: bool = True
+        enhance_textures: bool = True,
+        allow_experiment: bool = True,
     ):
         self.onnx_model_path = Path(onnx_model_path)
         self.pytorch_model_path = Path(pytorch_model_path)
+        from src.models.artifacts import PROJECT_ROOT
+        if not self.onnx_model_path.is_absolute():
+            self.onnx_model_path = PROJECT_ROOT / self.onnx_model_path
+        if not self.pytorch_model_path.is_absolute():
+            self.pytorch_model_path = PROJECT_ROOT / self.pytorch_model_path
         self.prefer_cuda = prefer_cuda
+        self.allow_experiment = allow_experiment
         self.enhance_textures = enhance_textures
         self.inference_engine = None
         self.device_name = "CPU"
         self._init_inference_engine()
 
     def _init_inference_engine(self):
+        from src.models.artifacts import verify_model, ModelArtifactError
         # Explicit experiment switch. Never silently relabel a legacy model as 512.
-        experiment_path = os.environ.get("ARCHIGEN_FACADE_EXPERIMENT")
+        experiment_path = os.environ.get("ARCHIGEN_FACADE_EXPERIMENT") if self.allow_experiment else None
         if experiment_path:
             from src.bridge.facade_experimental import ExperimentalFacadeInference
             device = "cpu"
@@ -184,6 +192,7 @@ class FacadeBridge:
             try:
                 import torch
                 if torch.cuda.is_available() and self.pytorch_model_path.exists():
+                    verify_model(self.pytorch_model_path)
                     from src.models.architecture import UNetGenerator
                     gen = UNetGenerator(in_channels=3, out_channels=3, upsample_mode="nearest")
                     ckpt = torch.load(self.pytorch_model_path, map_location="cuda", weights_only=True)
@@ -198,6 +207,8 @@ class FacadeBridge:
                     self.device_name = f"PyTorch CUDA ({torch.cuda.get_device_name(0)})"
                     print(f"[FACADE BRIDGE] Accelerated with {self.device_name} (~10ms latency)")
                     return
+            except ModelArtifactError:
+                raise
             except Exception as e:
                 print(f"[FACADE BRIDGE] PyTorch CUDA acceleration skipped ({e}), attempting ONNX...")
 
@@ -209,19 +220,15 @@ class FacadeBridge:
                 from backend.app.inference import ArchiGenONNXInference
             
             onnx_target = self.onnx_model_path
-            if not onnx_target.exists():
-                for alt_name in ["generator_perceptual_ema.onnx", "generator_perceptual.onnx", "generator.onnx"]:
-                    alt_path = onnx_target.parent / alt_name
-                    if alt_path.exists():
-                        onnx_target = alt_path
-                        break
 
             if onnx_target.exists():
                 self.inference_engine = ArchiGenONNXInference(str(onnx_target))
                 self.device_name = "ONNX Runtime (CPU)"
                 print(f"[FACADE BRIDGE] Loaded ONNX facade generator from {onnx_target}")
             else:
-                print(f"[FACADE BRIDGE] Warning: ONNX model not found at {self.onnx_model_path}, mock mode active.")
+                print(f"[FACADE BRIDGE] Model missing at {self.onnx_model_path}; neural generation is unavailable. Run python scripts/models.py pull.")
+        except ModelArtifactError:
+            raise
         except Exception as e:
             print(f"[FACADE BRIDGE] Inference engine init deferred: {e}")
 
@@ -311,6 +318,30 @@ class FacadeBridge:
             "aspect_ratio": round(wall_len_m / total_height_m, 3)
         }
 
+        panels = wall.get("elevation_panels")
+        if panels is not None:
+            if not isinstance(panels, list) or not 1 <= len(panels) <= 512 or num_floors != 1:
+                raise ValueError("Invalid facade elevation panels.")
+            rectangles = []
+            for panel in panels:
+                try:
+                    x, y, width, height = (float(panel[key]) for key in ("x", "y", "width", "height"))
+                except (KeyError, TypeError, ValueError) as exc:
+                    raise ValueError("Invalid facade elevation panel dimensions.") from exc
+                if (not all(math.isfinite(v) for v in (x, y, width, height)) or min(x, y) < 0
+                        or min(width, height) <= 0 or x + width > wall_len_m + 1e-6
+                        or y + height > total_height_m + 1e-6):
+                    raise ValueError("Facade elevation panels must fit inside the elevation.")
+                x0 = offset_x + round(x / wall_len_m * draw_w)
+                x1 = offset_x + round((x + width) / wall_len_m * draw_w)
+                y0 = offset_y + draw_h - round((y + height) / total_height_m * draw_h)
+                y1 = offset_y + draw_h - round(y / total_height_m * draw_h)
+                rectangles.append((x0, y0, x1, y1))
+            uv_bounds["panel_uv_rects"] = [
+                [x0 / target_size, 1 - y1 / target_size, x1 / target_size, 1 - y0 / target_size]
+                for x0, y0, x1, y1 in rectangles if x1 > x0 and y1 > y0
+            ]
+
         # 1. Initialize Canvas with Sky/Background
         canvas = Image.new("RGB", (target_size, target_size), palette["background"])
         draw = ImageDraw.Draw(canvas)
@@ -326,19 +357,25 @@ class FacadeBridge:
         wall_y0 = offset_y
         wall_x1 = offset_x + draw_w
         wall_y1 = offset_y + draw_h
-        draw.rectangle([wall_x0, wall_y0, wall_x1, wall_y1], fill=palette["facade"])
+        if panels is not None:
+            silhouette = Image.new("L", canvas.size)
+            mask = ImageDraw.Draw(silhouette)
+            for x0, y0, x1, y1 in rectangles:
+                safe_rect(x0, y0, x1, y1, palette["facade"])
+                if x1 > x0 and y1 > y0:
+                    mask.rectangle([x0, y0, x1, y1], fill=255)
+        else:
+            draw.rectangle([wall_x0, wall_y0, wall_x1, wall_y1], fill=palette["facade"])
 
-        # 3. Architectural Trim: Cornice at top, Base at bottom, Corner Pilasters
-        cornice_h = max(int(round(0.25 * scale_px_per_m)), 4)
-        base_h = max(int(round(0.30 * scale_px_per_m)), 5)
-        draw.rectangle([wall_x0, wall_y0, wall_x1, wall_y0 + cornice_h], fill=palette["cornice"])
-        draw.rectangle([wall_x0, wall_y1 - base_h, wall_x1, wall_y1], fill=palette["base"])
-
-        # Corner pilasters (architectural column framing on facade edges using CMP molding class)
-        pillar_w = max(int(round(0.28 * scale_px_per_m)), 3)
-        if draw_w > (pillar_w * 5):
-            safe_rect(wall_x0, wall_y0 + cornice_h, wall_x0 + pillar_w, wall_y1 - base_h, palette["molding"])
-            safe_rect(wall_x1 - pillar_w, wall_y0 + cornice_h, wall_x1, wall_y1 - base_h, palette["molding"])
+            # Architectural trim for legacy single-wall layouts.
+            cornice_h = max(int(round(0.25 * scale_px_per_m)), 4)
+            base_h = max(int(round(0.30 * scale_px_per_m)), 5)
+            draw.rectangle([wall_x0, wall_y0, wall_x1, wall_y0 + cornice_h], fill=palette["cornice"])
+            draw.rectangle([wall_x0, wall_y1 - base_h, wall_x1, wall_y1], fill=palette["base"])
+            pillar_w = max(int(round(0.28 * scale_px_per_m)), 3)
+            if draw_w > (pillar_w * 5):
+                safe_rect(wall_x0, wall_y0 + cornice_h, wall_x0 + pillar_w, wall_y1 - base_h, palette["molding"])
+                safe_rect(wall_x1 - pillar_w, wall_y0 + cornice_h, wall_x1, wall_y1 - base_h, palette["molding"])
 
         # Detected positions are projected onto the same finite wall face used
         # for UVs. Openings belonging to another side of a compound wall are excluded.
@@ -410,6 +447,8 @@ class FacadeBridge:
                     "uv_rect": [x0 / target_size, 1 - y1 / target_size, x1 / target_size, 1 - y0 / target_size],
                 })
 
+        if panels is not None:
+            canvas = Image.composite(canvas, Image.new("RGB", canvas.size, palette["background"]), silhouette)
         return canvas, uv_bounds, frame, rendered_openings
 
     def _finish_texture(self, image, sketch, bounds, style, material_finish=False):
@@ -466,8 +505,8 @@ class FacadeBridge:
             if self.enhance_textures and not isinstance(self.inference_engine, PyTorchFacadeInference):
                 photo_img = enhance_facade_details(photo_img)
         else:
-            # Fallback mock texture if ONNX engine not loaded
-            photo_img = sketch_img
+            from src.models.artifacts import ModelArtifactError
+            raise ModelArtifactError('Facade model is unavailable. Run `python scripts/models.py pull --profile runtime`.')
 
         photo_img, model_info = self._finish_texture(photo_img, sketch_img, uv_bounds, style, material_finish)
 
@@ -591,7 +630,8 @@ class FacadeBridge:
                 generated_imgs = []
                 for sketch in sketches:
                     if self.inference_engine is None:
-                        generated_imgs.append(sketch)
+                        from src.models.artifacts import ModelArtifactError
+                        raise ModelArtifactError('Facade model is unavailable. Run `python scripts/models.py pull --profile runtime`.')
                     else:
                         buffer = io.BytesIO()
                         sketch.save(buffer, format="PNG")

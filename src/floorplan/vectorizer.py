@@ -13,22 +13,7 @@ from shapely.geometry import Polygon, LineString, Point
 from shapely.validation import make_valid
 from src.floorplan.dimensions import STOREY_HEIGHT_M, DOOR_HEIGHT_M, WINDOW_HEIGHT_M, WINDOW_SILL_M
 from src.floorplan.wall_reconstruction import solid_stroke_at_opening, structural_support, trace_wall_runs
-
-ROOM_NAMES = {
-    0: "Background", 1: "Living Room", 2: "Bedroom", 3: "Kitchen",
-    4: "Bathroom", 5: "Entry / Hall", 6: "Balcony / Terrace",
-    7: "Storage", 8: "Closet", 9: "Garage", 10: "Office", 11: "Other"
-}
-
-def score_room_polygon(probabilities: np.ndarray, class_id: int, polygon_px) -> float | None:
-    """Average the requested semantic class over a room in model canvas coordinates."""
-    region = np.zeros(probabilities.shape[1:], dtype=np.uint8)
-    cv2.fillPoly(region, [np.rint(polygon_px).astype(np.int32)], 1)
-    scores = probabilities[class_id][region > 0]
-    if not scores.size:
-        return None
-    mean_score = float(scores.mean())
-    return round(mean_score, 4) if math.isfinite(mean_score) else None
+from src.floorplan.room_classification import ROOM_NAMES, score_room_polygon, select_room_class
 
 def repair_polygon_to_single_polygon(poly: Polygon, max_area_change_pct: float = 10.0) -> Tuple[Polygon, bool, float]:
     """
@@ -465,12 +450,18 @@ class FloorplanVectorizer:
                 votes = np.bincount(clean_room[region], minlength=len(ROOM_NAMES))
                 class_id = int(np.argmax(votes[1:])) + 1
                 geometry_only = votes[class_id] < .1 * area
+                classification_method = "segmentation"
+                if geometry_only and room_probabilities is not None:
+                    class_id = select_room_class(room_probabilities[:, region].mean(axis=1))
+                    classification_method = "regional_probability"
+                    geometry_only = class_id == 0
                 labeled_map[region] = current_label
                 region_info[current_label] = {
                     "class_id": 0 if geometry_only else class_id,
                     "area_px": area,
                     "min_thresh": px_area_service,
                     "geometry_only": geometry_only,
+                    "classification_method": classification_method,
                     "enclosed": True,
                 }
                 clean_room[region] = 0
@@ -647,6 +638,8 @@ class FloorplanVectorizer:
                     "room_type": ROOM_NAMES.get(c_id, "Other Room") if c_id else "Unclassified Room",
                     "surface_m2": area_m2,
                     "confidence": confidence,
+                    "classification_source": "model" if c_id else "unclassified",
+                    "classification_method": info.get("classification_method", "segmentation"),
                     "centroid_meters": [round(cx, 3), round(cy, 3)],
                     "polygon_meters": r_poly_m,
                     "was_repaired": r_repaired,

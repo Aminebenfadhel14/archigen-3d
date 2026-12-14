@@ -1,6 +1,12 @@
 # ArchiGen 3D (AI-Powered BIM & Floorplan-to-3D Platform)
 
-[![CI Pipeline](https://github.com/ayebk/archigen-3d/actions/workflows/ci-tests.yml/badge.svg)](https://github.com/ayebk/archigen-3d/actions)
+**New teammate setup:** Git does not contain model binaries. Run
+`python -m pip install dvc`, then `python scripts/models.py pull` and
+`python scripts/models.py check` before starting the backend or Docker.
+See [model setup and distribution audit](docs/model-setup.md) for furniture setup
+and clean-clone verification.
+
+[![CI Pipeline](https://github.com/ayebkalil/archigen-3d/actions/workflows/ci-tests.yml/badge.svg)](https://github.com/ayebkalil/archigen-3d/actions)
 [![Python](https://img.shields.io/badge/Python-3.11%20%7C%203.12-blue.svg)](https://www.python.org/)
 [![FastAPI](https://img.shields.io/badge/FastAPI-0.110+-green.svg)](https://fastapi.tiangolo.com/)
 [![React](https://img.shields.io/badge/React-18-cyan.svg)](https://react.dev/)
@@ -85,6 +91,9 @@
 
 ## ⏱️ Métriques de Performance & Latence Réelle
 
+La mesure ci-dessous précède l'ajout de l'OCR des noms de pièces et du recours
+sémantique au modèle adapté. Elle ne représente pas la latence actuelle de ces étapes.
+
 Mesuré sur station locale (GPU NVIDIA GeForce RTX 3050 Laptop 4 Go VRAM, CPU AMD Ryzen 5, 16 Go RAM ; **paramètre TTA : aucun / passe unique (`use_tta=False`, `tta_mode="none"`)**) :
 * **1. Prétraitement d'Image (Letterbox 512×512 & Tenseurs) :** **73.3 ms**
 * **2. Inférence Tensorielle UNet++ (GPU CUDA, TTA désactivé) :** **64.9 ms**
@@ -94,6 +103,67 @@ Mesuré sur station locale (GPU NVIDIA GeForce RTX 3050 Laptop 4 Go VRAM, CPU AM
 * **Latence Totale Bout-en-Bout (Moyenne mesurée, TTA OFF) :** **246.5 ms** (P95 : 282.7 ms) — conforme au budget interactif (< 400 ms).
 
 ---
+
+## Classification des pièces sur les plans importés
+
+Les pièces fermées sont reconstruites géométriquement, même si la tête sémantique
+prédit majoritairement du fond. Leur type peut être récupéré par les probabilités
+régionales du modèle principal ou du modèle adapté déjà disponible, sans déplacer
+les murs ni les sols. Les prédictions faibles ou ambiguës restent non classifiées.
+Ces seuils d'abstention ne constituent pas une calibration de confiance.
+
+Tesseract lit aussi les noms explicites imprimés sur le plan (anglais et alias
+français). L'association exige que le texte appartienne à la pièce ; des noms
+contradictoires ne sont pas arbitrés sans marge suffisante. La vignette affiche
+`Plan text` pour une lecture OCR et `Model` pour une prédiction neuronale. Le score
+OCR ne remplace jamais la probabilité du modèle dans le champ API `confidence`.
+Une correction manuelle efface les anciens scores.
+
+Installer Tesseract avec ses données anglaises pour activer cette lecture : il est
+inclus dans l'image Docker backend ; en natif, utiliser le `PATH`, le chemin Windows
+standard `C:/Program Files/Tesseract-OCR/tesseract.exe` ou la variable
+`ARCHIGEN_TESSERACT_COMMAND`. L'absence de Tesseract conserve le parcours neuronal.
+Deux échelles OCR bornées sont essayées sur les images de taille intermédiaire ;
+agrandir une miniature ne recrée pas son texte perdu.
+
+Pour vérifier un dossier via l'API en cours d'exécution :
+
+```powershell
+python scripts/audit_room_classification.py "C:/chemin/vers/plans" --output outputs/room-audit
+```
+
+Le rapport JSON mesure la couverture des étiquettes et les scores faibles, pas
+l'exactitude sémantique. Les plans hors distribution et les miniatures nécessitent
+encore une vérification et, si besoin, une correction dans l'éditeur.
+
+## Plans à plusieurs étages : attribution et recalage
+
+Après l'import d'une image contenant plusieurs dessins, ouvrir **Arrange floors**
+dans la barre latérale ou le canevas 2D. Les composantes de l'enveloppe détectée
+proposent des régions de dessin. L'utilisateur attribue le rez-de-chaussée et les
+étages, conserve les bâtiments indépendants en **Separate**, puis choisit le même
+coin physique sur chaque dessin. Il peut modifier les noms et hauteurs et vérifier
+la superposition en plan ou en 3D avant **Apply floor arrangement**. Le sélecteur
+3D permet ensuite d'afficher chaque étage ou tous les niveaux.
+
+Le recalage gère trois étages et davantage. **Draw a region** permet de marquer
+manuellement les panneaux ou de réunir plusieurs ailes d'un étage ; retirer les
+régions automatiques qui se chevauchent. Les régions ne doivent pas couper une
+pièce ou un mur prédit : corriger ces erreurs dans l'éditeur avant le recalage.
+Les dessins doivent avoir la même échelle et orientation : cette version effectue
+une translation, pas une estimation de rotation ou d'échelle entre plans.
+
+Les affectations restent éditables, sont conservées pendant la réanalyse du même
+fichier et sont remises à l'échelle pendant la calibration. **Keep all drawings
+separate** annule le recalage. Les coordonnées du dessin 2D, les identifiants,
+les classes et les scores des pièces ne sont pas remplacés. Ce parcours repose
+sur une validation utilisateur, pas sur un nouveau modèle neuronal d'étages.
+
+Vérification de l'interface (Vite actif ; réponse d'inférence synthétique explicite) :
+
+```powershell
+node scripts/verify_general_floors.cjs
+```
 
 ## 🛋️ Système d'Aménagement Intérieur (Stage 3 : Placement Basé sur des Règles)
 
@@ -245,20 +315,34 @@ Le benchmark sur 50 plans réels (architecturaux, CubiCasa5k, plans externes ; *
 
 ```bash
 # 1. Cloner le projet
-git clone https://github.com/ayebk/archigen-3d.git
+git clone https://github.com/ayebkalil/archigen-3d.git
 cd archigen-3d
 
-# 2. Configurer le stockage DVC partagé de l'équipe et récupérer les poids Docker
-dvc remote add --local -d team-weights /path/to/shared-dvc-storage
-dvc pull models/saved/floorplan_unetpp/floorplan_multitask.onnx.dvc models/saved/floorplan_unetpp/floorplan_fallback.onnx.dvc models/saved/generator_perceptual_ema.onnx.dvc models/saved/facade512_experiment/generator.onnx.dvc
+# 2. Récupérer et vérifier les poids de production (sans chemin privé)
+python -m pip install dvc
+python scripts/models.py pull
+python scripts/models.py check
 
-# 3. Lancer la pile complète (FastAPI + React 18 + Nginx)
+# 3. Lancer la pile complète (FastAPI + React 18 + Nginx + MLflow)
 docker compose up --build -d --wait
 ```
 
 * **Application Web :** `http://localhost:3000`
 * **Documentation Interactive API Swagger :** `http://localhost:8000/docs`
 * **Health Check Endpoint :** `http://localhost:8000/health` (Conteneur validé en statut `healthy`)
+* **Suivi des expériences MLflow :** `http://localhost:5000`
+
+Pour lancer uniquement MLflow, utilisez `docker compose up -d --wait mlflow`.
+Le premier démarrage copie `mlflow.db` dans le volume `mlflow_data` si la base
+locale existe. Les anciens artefacts restent accessibles depuis `mlruns/`.
+Les nouveaux résultats et artefacts sont conservés dans le volume Docker.
+Les modifications ultérieures de la base native et de la base Docker sont
+indépendantes. Les autres bases d'expériences Kaggle restent dans leurs dossiers.
+Sur une nouvelle installation, MLflow initialise une base vide.
+
+Pour envoyer les prochains entraînements locaux vers le conteneur, définissez
+`MLFLOW_TRACKING_URI=http://localhost:5000` dans le terminal qui lance l'entraînement.
+Si le port 5000 est occupé, définissez `ARCHIGEN_MLFLOW_PORT` et adaptez l'URL.
 
 Après un `git pull`, relancez `docker compose up --build -d --wait` pour reconstruire
 les images et recréer les conteneurs. `docker compose start` redémarre les conteneurs
@@ -269,7 +353,7 @@ et `ARCHIGEN_API_PORT` si une instance native utilise déjà les ports 3000 et 8
 Le service backend monte les poids DVC de `models/saved` en lecture seule. Récupérez
 ces fichiers avant le démarrage et conservez-les dans ce dossier.
 
-Le conteneur utilise ONNX Runtime CPU pour le plan et la façade 512. Le mobilier
+Le conteneur utilise ONNX Runtime CPU pour le plan et la façade EMA de production. Le mobilier
 est reconstruit par le worker TripoSR CUDA natif sur le port 8001. Préparez
 [l'environnement natif du mobilier](docs/furniture-quality-experiment.md), puis
 démarrez le worker et les conteneurs ensemble depuis PowerShell.

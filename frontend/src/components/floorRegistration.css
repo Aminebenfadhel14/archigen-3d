@@ -1,0 +1,96 @@
+.floor-registration-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 100;
+  display: grid;
+  place-items: center;
+  padding: 18px;
+  background: #1d1d1f70;
+}
+.floor-registration-dialog {
+  display: flex;
+  flex-direction: column;
+  width: min(1240px, 100%);
+  height: min(920px, 94dvh);
+  min-height: 0;
+  overflow: hidden;
+  border: 1px solid #d7d9d0;
+  border-radius: 16px;
+  background: #fffefa;
+  box-shadow: 0 24px 100px #0004;
+  color: #1d1d1f;
+}
+.registration-header,
+.registration-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 18px 22px;
+  flex-shrink: 0;
+}
+.registration-header { border-bottom: 1px solid #e1e2dc; }
+.registration-header h2 {
+  margin: 5px 0;
+  font-family: 'Saira Stencil One', sans-serif;
+  font-size: 25px;
+}
+.registration-header p { max-width: 800px; font-size: 12px; color: #697163; line-height: 1.6; }
+.registration-header > button { padding: 8px; align-self: flex-start; }
+.registration-body { flex: 1; min-height: 0; display: grid; grid-template-columns: 310px minmax(0, 1fr); }
+.registration-settings { padding: 16px; overflow-y: auto; border-right: 1px solid #e1e2dc; background: #f5f3ed; }
+.registration-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.registration-actions button,
+.registration-preview-heading button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  border: 1px solid #d0d4c8;
+  border-radius: 7px;
+  padding: 7px 9px;
+  background: #fffefa;
+  font-size: 11px;
+}
+.registration-actions button[aria-pressed=true],
+.registration-preview-heading button[aria-pressed=true] { border-color: #f0500f; color: #b8452a; background: #fff0e7; }
+.registration-panel { margin-top: 12px; padding: 10px; border: 1px solid #d8dace; border-radius: 10px; background: #fffefa; }
+.registration-panel.is-selected { border-color: #f0500f; box-shadow: 0 0 0 1px #f0500f22; }
+.registration-panel-title { display: flex; align-items: center; justify-content: space-between; gap: 6px; margin-bottom: 8px; }
+.registration-panel-title > button:first-child { display: flex; align-items: center; gap: 6px; font-weight: 600; font-size: 12px; }
+.registration-panel-title small { font-size: 10px; font-weight: 400; color: #697163; }
+.registration-panel-title > button:last-child { padding: 4px; color: #8a5446; }
+.registration-panel-title i,
+.registration-level-legend i { width: 8px; height: 8px; display: inline-block; border-radius: 50%; flex-shrink: 0; }
+.registration-panel label { display: grid; gap: 4px; margin-top: 9px; font-size: 10px; color: #697163; }
+.registration-panel input,
+.registration-panel select { min-width: 0; width: 100%; padding: 7px; border: 1px solid #d5d8cd; border-radius: 5px; color: #1d1d1f; background: white; font-size: 12px; }
+.registration-coordinates { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.registration-workspace { min-width: 0; overflow: auto; padding: 16px 20px; }
+.registration-map-heading strong { display: inline-flex; align-items: center; gap: 7px; font-size: 12px; }
+.registration-source-map { display: block; width: 100%; height: 260px; margin-top: 10px; border: 1px solid #e1e2dc; border-radius: 10px; background: white; cursor: crosshair; touch-action: none; }
+.registration-source-map text { pointer-events: none; }
+.registration-preview-heading { margin: 16px 0 10px; display: flex; justify-content: space-between; align-items: center; gap: 10px; }
+.registration-preview-heading h3 { font-family: 'Saira Stencil One', sans-serif; font-size: 15px; }
+.registration-preview-heading > div { display: flex; gap: 5px; }
+.registration-preview { height: 280px; min-width: 0; overflow: hidden; border: 1px solid #e1e2dc; border-radius: 10px; background: #f3f0e8; }
+.registration-preview > svg { width: 100%; height: 100%; }
+.registration-level-legend { display: flex; flex-wrap: wrap; gap: 8px 16px; margin: 12px 0; font-size: 11px; }
+.registration-level-legend span { display: inline-flex; align-items: center; gap: 5px; }
+.registration-error { margin-top: 10px; color: #a73e24; font-size: 12px; line-height: 1.6; }
+.registration-footer { border-top: 1px solid #e1e2dc; background: #faf9f4; }
+.registration-footer > div { display: flex; gap: 10px; }
+.registration-footer .secondary-action { padding: 10px 12px; }
+.floor-arrangement-control { margin-top: 14px; }
+@media (max-width: 750px) {
+  .floor-registration-backdrop { padding: 6px; }
+  .floor-registration-dialog { height: 97dvh; border-radius: 10px; }
+  .registration-header, .registration-footer { padding: 12px; gap: 8px; }
+  .registration-header h2 { font-size: 21px; }
+  .registration-body { display: block; overflow-y: auto; }
+  .registration-settings { overflow: visible; border-right: 0; border-bottom: 1px solid #e1e2dc; }
+  .registration-workspace { overflow: visible; padding: 16px 12px; }
+  .registration-preview-heading { flex-wrap: wrap; }
+  .registration-footer { flex-wrap: wrap; }
+  .registration-footer > div { margin-left: auto; }
+  .registration-footer button { font-size: 10px; }
+}

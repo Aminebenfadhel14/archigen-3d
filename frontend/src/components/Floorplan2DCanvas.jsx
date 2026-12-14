@@ -18,8 +18,9 @@ import {
   GripVertical,
   HelpCircle
 } from 'lucide-react';
-import { alignDrawingLevels, drawingLevelAt, separateDrawingLevels, wallStrip } from '../geometry/houseGeometry.js';
+import { drawingLevelAt, wallStrip } from '../geometry/houseGeometry.js';
 import { placeRoomBadge } from '../geometry/roomBadgeGeometry.js';
+import ViewportNavigation from './ViewportNavigation.jsx';
 
 const ROOM_COLORS = {
   'Living Room': { fill: 'rgba(28, 78, 128, 0.20)', stroke: '#1c4e80' },
@@ -67,6 +68,7 @@ export default function Floorplan2DCanvas({
   isSplit = false,
   selectedRoom = null,
   onSelectRoom = null,
+  onArrangeFloors = null,
 }) {
   const [showRooms, setShowRooms] = useState(true);
   const [showWalls, setShowWalls] = useState(true);
@@ -83,35 +85,70 @@ export default function Floorplan2DCanvas({
   // Zoom & Pan interactive state (2D Blueprint Canvas)
   const [zoom, setZoom] = useState(1);
   const [pan, setPan] = useState({ x: 0, y: 0 });
+  const [rotation, setRotation] = useState(0);
   const [isPanning, setIsPanning] = useState(false);
-  const panStartRef = React.useRef({ x: 0, y: 0 });
+  const viewportRef = React.useRef(null);
+  const panGestureRef = React.useRef(null);
+  const isViewportUI = target => target.closest?.('button, input, select, textarea, [data-viewport-ui]');
+  const resetView = () => { setZoom(1); setPan({ x: 0, y: 0 }); setRotation(0); };
 
   const handleWheel = (e) => {
+    if (isViewportUI(e.target)) return;
     e.preventDefault();
     const delta = e.deltaY < 0 ? 0.15 : -0.15;
     setZoom((z) => Math.max(0.4, Math.min(4, +(z + delta).toFixed(2))));
   };
 
   const handlePanStart = (e) => {
-    // Pan with middle click (1), right click (2), Alt/Shift, or clicking background
-    if (e.button === 1 || e.button === 2 || e.altKey || e.shiftKey || e.target === e.currentTarget) {
-      e.preventDefault();
-      setIsPanning(true);
-      panStartRef.current = { x: e.clientX - pan.x, y: e.clientY - pan.y };
+    if (isViewportUI(e.target)) return;
+    if (e.isPrimary === false) {
+      if (panGestureRef.current) panGestureRef.current.dragged = true;
+      return;
     }
+    const canPan = e.button === 1 || e.button === 2 || (e.button === 0 && activeTool === 'select' && !isCalibrating);
+    panGestureRef.current = { pointerId: e.pointerId, x: e.clientX, y: e.clientY,
+      pan, active: canPan, dragged: false, element: e.currentTarget };
+    // Delay capture until an actual drag so a simple click still reaches its room/wall.
+    if (e.button === 1 || e.button === 2) e.preventDefault();
   };
 
   const handlePanMove = (e) => {
-    if (!isPanning) return;
-    setPan({
-      x: e.clientX - panStartRef.current.x,
-      y: e.clientY - panStartRef.current.y
-    });
+    const gesture = panGestureRef.current;
+    if (!gesture?.active || gesture.pointerId !== e.pointerId) return;
+    const dx = e.clientX - gesture.x, dy = e.clientY - gesture.y;
+    if (!gesture.dragged && Math.hypot(dx, dy) <= 5) return;
+    if (!gesture.dragged) {
+      gesture.dragged = true;
+      e.currentTarget.setPointerCapture(e.pointerId);
+      setIsPanning(true);
+    }
+    e.preventDefault();
+    setPan({ x: gesture.pan.x + dx, y: gesture.pan.y + dy });
   };
 
   const handlePanEnd = () => {
-    if (isPanning) setIsPanning(false);
+    const gesture = panGestureRef.current;
+    if (!gesture) return;
+    gesture.active = false;
+    if (gesture.element.hasPointerCapture(gesture.pointerId)) gesture.element.releasePointerCapture(gesture.pointerId);
+    setIsPanning(false);
   };
+
+  React.useEffect(() => {
+    const node = viewportRef.current;
+    // React wheel handlers are passive in Chrome; a native listener keeps zoom local.
+    node.addEventListener('wheel', handleWheel, { passive: false });
+    const blur = () => {
+      const gesture = panGestureRef.current;
+      if (gesture) {
+        gesture.active = false;
+        if (gesture.element.hasPointerCapture(gesture.pointerId)) gesture.element.releasePointerCapture(gesture.pointerId);
+      }
+      setIsPanning(false);
+    };
+    window.addEventListener('blur', blur);
+    return () => { node.removeEventListener('wheel', handleWheel); window.removeEventListener('blur', blur); };
+  }, []);
 
   // Movable Floating Layer Dock state (for split view)
   const [dockPos, setDockPos] = useState({ x: 20, y: 18 });
@@ -154,9 +191,6 @@ export default function Floorplan2DCanvas({
   const [calibPointB, setCalibPointB] = useState(null);
   const [wallStart, setWallStart] = useState(null);
   const [drawExterior, setDrawExterior] = useState(false);
-  const [levelAnchor, setLevelAnchor] = useState(null);
-  const canAlignLevels = layout?.envelope?.length === 2 && !layout.storeys?.length;
-  const hasAlignedLevels = layout?.storeys?.length > 0 && layout.metadata?.source !== 'sample_reference';
   const [knownDistanceM, setKnownDistanceM] = useState('0.90');
 
   const canvasSize = layout?.metadata?.canvas_size || [512, 512];
@@ -170,7 +204,12 @@ export default function Floorplan2DCanvas({
     return rooms.map(room => {
       const ring = (room.polygon_meters || []).map(point => point.map(value => value / scaleMperPx));
       const area = `${room.surface_m2} m²`;
-      const confidence = Number.isFinite(room.confidence) ? `Model ${Math.round(room.confidence * 100)}%` : 'Model n/a';
+      let confidence = Number.isFinite(room.confidence) ? `Model ${Math.round(room.confidence * 100)}%` : 'Model n/a';
+      if (room.classification_source === 'plan_text' && Number.isFinite(room.text_confidence)) {
+        confidence = `Plan text ${Math.round(room.text_confidence * 100)}%`;
+      } else if (room.classification_source === 'manual') {
+        confidence = 'Manual label';
+      }
       const width = 12 + 6.5 * Math.max(room.room_type.length, area.length, confidence.length);
       const height = 36;
       const badge = placeRoomBadge(ring, width, height, placed);
@@ -202,21 +241,6 @@ export default function Floorplan2DCanvas({
         setCalibPointA([x, y]);
         setCalibPointB(null);
       }
-      return;
-    }
-
-    if (activeTool === 'align_levels' && onUpdateLayout && canAlignLevels) {
-      const scale = layout.metadata?.scale_meters_per_pixel || .03;
-      const anchor = [x * scale, y * scale];
-      if (!levelAnchor) { setLevelAnchor(anchor); return; }
-      try {
-        onUpdateLayout(alignDrawingLevels(layout, levelAnchor, anchor));
-        setActiveTool('select');
-        triggerFeedback('Ground and upper floors aligned.');
-      } catch (error) {
-        triggerFeedback(error.message);
-      }
-      setLevelAnchor(null);
       return;
     }
 
@@ -310,7 +334,7 @@ export default function Floorplan2DCanvas({
 
   const handleWallClick = (wall, e) => {
     e.stopPropagation();
-    if (isCalibrating || ['draw_wall', 'add_door', 'align_levels'].includes(activeTool)) {
+    if (isCalibrating || ['draw_wall', 'add_door'].includes(activeTool)) {
       handleCanvasClick(e, wall);
       return;
     }
@@ -334,7 +358,7 @@ export default function Floorplan2DCanvas({
 
   const handleRoomClick = (room, e) => {
     e.stopPropagation();
-    if (isCalibrating || ['draw_wall', 'add_door', 'align_levels'].includes(activeTool)) {
+    if (isCalibrating || ['draw_wall', 'add_door'].includes(activeTool)) {
       handleCanvasClick(e);
     } else if (activeTool === 'relabel') {
       setSelectedRoomForRelabel(room);
@@ -347,7 +371,8 @@ export default function Floorplan2DCanvas({
     if (!selectedRoomForRelabel || !onUpdateLayout || !layout) return;
     const updatedRooms = layout.rooms.map((r) => {
       if (r.id === selectedRoomForRelabel.id) {
-        return { ...r, room_type: newType, confidence: newType === r.room_type ? r.confidence : null };
+        if (newType === r.room_type) return r;
+        return { ...r, room_type: newType, confidence: null, classification_source: 'manual', text_confidence: null, recognized_text: null };
       }
       return r;
     });
@@ -383,10 +408,10 @@ export default function Floorplan2DCanvas({
   };
 
   // Cursor style based on active tool
-  let canvasCursor = 'cursor-default';
+  let canvasCursor = isPanning ? 'cursor-grabbing' : 'cursor-grab';
   if (isCalibrating) canvasCursor = 'cursor-crosshair';
   else if (activeTool === 'add_door') canvasCursor = 'cursor-crosshair';
-  else if (activeTool === 'draw_wall' || activeTool === 'align_levels') canvasCursor = 'cursor-crosshair';
+  else if (activeTool === 'draw_wall') canvasCursor = 'cursor-crosshair';
   else if (activeTool === 'delete') canvasCursor = 'cursor-pointer';
   else if (activeTool === 'relabel') canvasCursor = 'cursor-pointer';
 
@@ -453,10 +478,8 @@ export default function Floorplan2DCanvas({
           ><PlusCircle className="w-3.5 h-3.5" />Wall</button>
           {activeTool === 'draw_wall' && <button aria-pressed={drawExterior} title="Toggle new wall between interior and exterior"
             className="h-7 px-2 border rounded" onClick={() => setDrawExterior(!drawExterior)}>{drawExterior ? 'Exterior' : 'Interior'}</button>}
-          {canAlignLevels && <button aria-pressed={activeTool === 'align_levels'} title="Align two storey drawings"
-            className="h-7 px-2 border rounded" onClick={() => { setActiveTool('align_levels'); setLevelAnchor(null); setIsCalibrating?.(false); }}>Align levels</button>}
-          {hasAlignedLevels && <button title="Return to separate plan drawings" className="h-7 px-2 border rounded"
-            onClick={() => onUpdateLayout(separateDrawingLevels(layout))}>Separate levels</button>}
+          {layout && onArrangeFloors && <button title="Assign drawings to floors and align matching corners"
+            className="h-7 px-2 border rounded" onClick={onArrangeFloors}>Arrange floors</button>}
           <button
             onClick={() => { setActiveTool('add_door'); if (setIsCalibrating) setIsCalibrating(false); }}
             title="Click on canvas or wall to insert a door"
@@ -534,7 +557,7 @@ export default function Floorplan2DCanvas({
               <ZoomOut className="w-3.5 h-3.5" />
             </button>
             <button
-              onClick={() => { setZoom(1); setPan({ x: 0, y: 0 }); }}
+              onClick={resetView}
               className="h-7 px-2 rounded-full font-mono text-[9px] uppercase tracking-wider text-[#1d1d1f]/60 hover:text-[#1d1d1f] hover:bg-black/5"
               title="Fit to Screen"
             >
@@ -553,18 +576,29 @@ export default function Floorplan2DCanvas({
 
       {/* Main Canvas Area */}
       <div
-        className="flex-1 flex items-center justify-center p-6 overflow-hidden relative select-none"
-        onWheel={handleWheel}
-        onMouseDown={handlePanStart}
-        onMouseMove={handlePanMove}
-        onMouseUp={handlePanEnd}
-        onMouseLeave={handlePanEnd}
+        ref={viewportRef}
+        data-panning={isPanning}
+        className="plan-viewport flex-1 min-h-0 flex items-center justify-center p-6 overflow-hidden relative select-none"
+        onPointerDown={handlePanStart}
+        onPointerMove={handlePanMove}
+        onPointerUp={handlePanEnd}
+        onPointerCancel={handlePanEnd}
+        onLostPointerCapture={handlePanEnd}
+        onClickCapture={e => {
+          if (!isViewportUI(e.target) && panGestureRef.current?.dragged) {
+            e.preventDefault();
+            e.stopPropagation();
+          }
+        }}
         onContextMenu={(e) => { e.preventDefault(); }}
-        style={{ cursor: isPanning ? 'grabbing' : undefined }}
+        style={{ cursor: isPanning ? 'grabbing' : 'grab', touchAction: 'none' }}
       >
+        <ViewportNavigation label="2D plan" onRotate={angle => setRotation(value => (value + angle) % (Math.PI * 2))}
+          onReset={resetView} />
         {/* Movable Floating Layer Visibility Dock (Only in 2D+3D Split Mode) */}
         {isSplit && (
           <div
+            data-viewport-ui
             style={{ left: `${dockPos.x}px`, bottom: `${dockPos.y}px` }}
             className="absolute z-20 flex items-center bg-[#f7f4ed]/95 backdrop-blur-md border border-[#1d1d1f]/20 rounded-full px-2.5 py-1.5 shadow-xl select-none"
           >
@@ -590,15 +624,16 @@ export default function Floorplan2DCanvas({
         )}
 
         <div
+          data-testid="plan-transform"
           className={`relative rounded-xl overflow-hidden shadow-xl border border-[#1d1d1f]/25 bg-white ${canvasCursor} ${
             isCalibrating ? 'ring-2 ring-[#b8452a]' : activeTool !== 'select' ? 'ring-1 ring-[#1d1d1f]/40' : ''
           }`}
           style={{
             width: `${canvasSize[0]}px`,
             height: `${canvasSize[1]}px`,
-            transform: `translate(${pan.x}px, ${pan.y}px) scale(${zoom})`,
+            transform: `translate(${pan.x}px, ${pan.y}px) rotate(${rotation}rad) scale(${zoom})`,
             transformOrigin: 'center center',
-            transition: isPanning ? 'none' : 'transform 0.12s ease-out'
+            transition: 'none'
           }}
         >
           {/* Base Image */}
@@ -644,10 +679,6 @@ export default function Floorplan2DCanvas({
               cx={wallStart[0] / layout.metadata.scale_meters_per_pixel}
               cy={wallStart[1] / layout.metadata.scale_meters_per_pixel}
               r="4" fill="#c94b25" stroke="white" strokeWidth="2" pointerEvents="none" />}
-            {activeTool === 'align_levels' && levelAnchor && <circle
-              cx={levelAnchor[0] / layout.metadata.scale_meters_per_pixel}
-              cy={levelAnchor[1] / layout.metadata.scale_meters_per_pixel}
-              r="4" fill="#287ab1" stroke="white" strokeWidth="2" pointerEvents="none" />}
             {showWalls &&
               walls.map((wall) => {
                 const isSelected = wall.id === frontWallId;
@@ -815,7 +846,7 @@ export default function Floorplan2DCanvas({
 
         {/* Room Relabeling Modal Popover */}
         {selectedRoomForRelabel && (
-          <div className="absolute inset-0 bg-slate-950/60 backdrop-blur-sm flex items-center justify-center z-40 p-4">
+          <div data-viewport-ui className="absolute inset-0 bg-slate-950/60 backdrop-blur-sm flex items-center justify-center z-40 p-4">
             <div className="bg-slate-900 border border-slate-700 rounded-xl p-5 max-w-sm w-full shadow-2xl">
               <div className="flex items-center justify-between pb-3 border-b border-slate-800">
                 <div className="flex items-center space-x-2">
@@ -856,7 +887,7 @@ export default function Floorplan2DCanvas({
         {/* Floating Calibration Controls Card */}
         {/* 2-Point Calibration Tool Box */}
         {isCalibrating && (
-          <div className="absolute top-4 right-6 bg-[#f7f4ed]/95 backdrop-blur-md border border-[#b8452a]/40 rounded-xl p-4 text-xs text-[#1d1d1f] shadow-xl w-80 z-30 font-sans">
+          <div data-viewport-ui className="absolute top-4 right-6 bg-[#f7f4ed]/95 backdrop-blur-md border border-[#b8452a]/40 rounded-xl p-4 text-xs text-[#1d1d1f] shadow-xl w-80 z-30 font-sans">
             <div className="flex items-center justify-between font-semibold text-[#1d1d1f] mb-2 font-mono uppercase tracking-wider text-[11px]">
               <div className="flex items-center space-x-1.5">
                 <Ruler className="w-4 h-4 text-[#b8452a]" />
@@ -964,7 +995,6 @@ export default function Floorplan2DCanvas({
             <p className="font-mono text-[9.5px] text-[#1d1d1f]/70 leading-relaxed">
               {activeTool === 'select' && 'Select an exterior wall to set the facade target.'}
               {activeTool === 'draw_wall' && (wallStart ? 'Click the end of the wall. Hold Shift to keep it horizontal or vertical.' : 'Click the start of the wall. Nearby junctions snap into place.')}
-              {activeTool === 'align_levels' && (levelAnchor ? 'Click the matching corner on the upper drawing.' : 'Click a corner on the ground-floor drawing.')}
               {activeTool === 'add_door' && "Click anywhere on the plan to insert a door. The Three.js 3D model re-extrudes instantly."}
               {activeTool === 'delete' && "Click any door, window, or wall to delete it from the architectural model."}
               {activeTool === 'relabel' && "Click any room polygon or badge to change its space classification."}

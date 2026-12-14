@@ -67,9 +67,11 @@ export function buildingLevels(layout, repeats = 1) {
 export function drawingLevelAt(layout, position) {
   if (!position) return null;
   return layout.storeys?.find(level => {
-    const bounds = level.envelope.flatMap(ring => Array.isArray(ring) ? ring : ring.outer);
-    return position.every((value, axis) => value >= Math.min(...bounds.map(p => p[axis])) - .1
-      && value <= Math.max(...bounds.map(p => p[axis])) + .1);
+    return level.envelope.some(shape => {
+      const outer = Array.isArray(shape) ? shape : shape.outer;
+      return signedDistanceToRing(position, outer) >= -.1
+        && (shape.holes || []).every(hole => signedDistanceToRing(position, hole) <= .1);
+    });
   });
 }
 
@@ -119,12 +121,15 @@ export function alignDrawingLevels(layout, groundAnchor, upperAnchor) {
 
 export function separateDrawingLevels(layout) {
   const untag = ({ level_id, ...item }) => item;
-  return { ...layout, storeys: undefined, walls: layout.walls.map(untag), rooms: layout.rooms.map(untag),
+  const { floor_registration, floor_registration_review, level_alignment_source, unassigned_feature_count, ...metadata } = layout.metadata || {};
+  return { ...layout, metadata, storeys: undefined,
+    walls: layout.walls.map(wall => ({ ...untag(wall), ...(wall.openings && { openings: wall.openings.map(untag) }) })), rooms: layout.rooms.map(untag),
     doors: layout.doors.map(untag), windows: layout.windows.map(untag) };
 }
 
 export function exposedRoof(level, levels) {
-  const above = levels.filter(other => Math.abs(other.elevation - level.elevation - level.height) < .01);
+  const above = levels.filter(other => other.building_id === level.building_id
+    && Math.abs(other.elevation - level.elevation - level.height) < .01);
   const covered = above.flatMap(other => roofFootprints(other).map(({ outer, holes }) => {
     const move = ring => ring.map(([x, z]) => [x + other.offset[0] - level.offset[0], z + other.offset[1] - level.offset[1]]);
     return { outer: move(outer), holes: holes.map(move) };
@@ -167,6 +172,7 @@ export function floorSurfaceGeometry(polygon, centerX, centerZ, thickness = 0) {
 }
 
 const dot = (a, b) => a[0] * b[0] + a[1] * b[1];
+const cross = (a, b) => a[0] * b[1] - a[1] * b[0];
 const subtract = (a, b) => [a[0] - b[0], a[1] - b[1]];
 const pointAt = (origin, dir, t) => [origin[0] + dir[0] * t, origin[1] + dir[1] * t];
 
@@ -181,7 +187,12 @@ export function wallStrip(start, end, thickness) {
 // Preserve original polygon bodies and real diagonal walls.
 function wallRuns(wall) {
   const run = (start, end, thickness) => ({ start, end, thickness, wallId: wall.id, exterior: wall.is_exterior });
-  if (wall.axis_meters) return [run(...wall.axis_meters, wall.thickness_m)];
+  const [axisStart, axisEnd] = wall.axis_meters || [];
+  if (axisStart?.every(Number.isFinite) && axisEnd?.every(Number.isFinite)
+    && Math.hypot(...subtract(axisEnd, axisStart)) > .01 && wall.thickness_m > 0 && Number.isFinite(wall.thickness_m)) {
+    const thickness = Math.min(wall.thickness_m, wall.is_exterior ? .28 : .18);
+    return [{ ...run(axisStart, axisEnd, thickness), detectedThickness: wall.thickness_m }];
+  }
   const ring = cleanRing(wall.polygon_meters || []);
   const edges = ring.map((start, i) => {
     const end = ring[(i + 1) % ring.length];
@@ -207,7 +218,89 @@ function wallRuns(wall) {
   });
 }
 
+function prepareWalls(walls) {
+  const byWall = walls.map(wall => ({ wall, runs: wallRuns(wall) }));
+  const straight = byWall.flatMap(({ runs }) => runs.filter(run => run.detectedThickness).map(run => {
+    const delta = subtract(run.end, run.start);
+    const length = Math.hypot(...delta);
+    return { run, length, direction: delta.map(value => value / length), ends: [null, null], corners: [] };
+  }));
+  const endpoint = (wall, along) => along <= wall.length / 2 ? 0 : 1;
+  const proximity = (wall, along, other) => {
+    // A partition can end at the old face of a thick wall. Allow that gap when extending the axis.
+    const extending = along < 0 || along > wall.length;
+    const sharedWidth = Math.max(wall.run.detectedThickness, other.run.detectedThickness);
+    let reach = Math.max(.24, sharedWidth / 2 + .13);
+    if (extending) reach = Math.max(.12, sharedWidth / 2 + .04);
+    // Keep the exterior outline when a partition crosses an exterior wall near its end.
+    else if (wall.run.exterior && !other.run.exterior) reach = Math.max(.12, wall.run.detectedThickness / 2 + .04);
+    return Math.min(wall.length * .4, .33, reach);
+  };
+  for (const [i, a] of straight.entries()) {
+    for (let j = i + 1; j < straight.length; j++) {
+      const b = straight[j];
+      const angle = cross(a.direction, b.direction);
+      if (Math.abs(angle) < .34) continue;
+      const delta = subtract(b.run.start, a.run.start);
+      const alongA = cross(delta, b.direction) / angle;
+      const alongB = cross(delta, a.direction) / angle;
+      const reachA = proximity(a, alongA, b), reachB = proximity(b, alongB, a);
+      if (alongA < -reachA || alongA > a.length + reachA || alongB < -reachB || alongB > b.length + reachB) continue;
+      const point = pointAt(a.run.start, a.direction, alongA);
+      const connect = (wall, along, reach, other, otherAlong, otherReach) => {
+        const end = endpoint(wall, along);
+        const distance = Math.abs(along - end * wall.length);
+        if (distance > reach || distance >= (wall.ends[end]?.distance ?? Infinity)) return;
+        const otherEnd = endpoint(other, otherAlong);
+        const through = Math.abs(otherAlong - otherEnd * other.length) > otherReach;
+        wall.ends[end] = { point, distance, other, otherEnd, through };
+      };
+      connect(a, alongA, reachA, b, alongB, reachB);
+      connect(b, alongB, reachB, a, alongA, reachA);
+    }
+  }
+
+  const cornerFills = [];
+  for (const wall of straight) {
+    const { run, direction, ends, corners } = wall;
+    [run.start, run.end] = [ends[0]?.point || run.start, ends[1]?.point || run.end];
+    const normal = [-direction[1], direction[0]];
+    const face = (point, side, join) => {
+      const offset = pointAt(point, normal, side * run.thickness / 2);
+      // End a T branch flush against the center plane of the continuous wall.
+      if (!join?.through) return offset;
+      const through = join.other.direction;
+      return pointAt(offset, direction, cross(subtract(point, offset), through) / cross(direction, through));
+    };
+    run.outline = [face(run.start, 1, ends[0]), face(run.end, 1, ends[1]),
+      face(run.end, -1, ends[1]), face(run.start, -1, ends[0])];
+    run.corners = corners;
+    for (const [end, join] of ends.entries()) {
+      if (!join || join.through) continue;
+      const { other, otherEnd, point } = join;
+      if (other.ends[otherEnd]?.point !== point || other.ends[otherEnd]?.connected) continue;
+      join.connected = true;
+      const a = direction.map(value => end === 0 ? value : -value);
+      const b = other.direction.map(value => otherEnd === 0 ? value : -value);
+      const angle = cross(a, b);
+      const sign = Math.sign(angle);
+      const first = pointAt(point, [a[1], -a[0]], sign * run.thickness / 2);
+      const second = pointAt(point, [-b[1], b[0]], sign * other.run.thickness / 2);
+      const tip = pointAt(first, a, cross(subtract(second, first), b) / angle);
+      const corner = [point, first];
+      // Bevel very acute joints to avoid a long miter spike.
+      if (Math.hypot(...subtract(tip, point)) <= Math.max(run.thickness, other.run.thickness)) corner.push(tip);
+      corner.push(second);
+      corners.push(...corner);
+      other.corners.push(...corner);
+      cornerFills.push(ringPolygon(corner));
+    }
+  }
+  return { byWall, runs: byWall.flatMap(item => item.runs), cornerFills };
+}
+
 function regularizeWallBody(wall, runs) {
+  if (runs[0]?.outline) return runs[0].outline;
   const ring = cleanRing(wall.polygon_meters || []);
   if (wall.axis_meters || wall.is_exterior || ring.length < 4 || !runs.length) return ring;
   const run = runs.reduce((longest, candidate) =>
@@ -232,7 +325,7 @@ function projectRuns(runs, position, width) {
     const normal = [-direction[1], direction[0]];
     const relative = subtract(position, run.start);
     return { ...run, length, direction, normal, distance: Math.abs(dot(relative, normal)), along: dot(relative, direction) };
-  }).filter(run => run.distance <= Math.max(.22, run.thickness / 2 + .15)
+  }).filter(run => run.distance <= Math.max(.22, (run.detectedThickness || run.thickness) / 2 + .15)
     && run.along >= -width / 2 - .35 && run.along <= run.length + width / 2 + .35);
 }
 
@@ -279,7 +372,7 @@ export function fitHouseOpenings(level, scale = .03) {
     position_meters: item.position_meters || item.position_px?.map(value => value * scale),
     width_m: item.width_m || (type === 'door' ? .9 : 1.1),
   })));
-  const runs = level.walls.flatMap(wallRuns);
+  const { runs } = prepareWalls(level.walls);
   const hosts = openings.map(opening => hostOpening(opening, runs));
 
   return openings.map((opening, index) => {
@@ -351,9 +444,9 @@ function offsetPolygons(polygons, distance) {
 }
 
 export function compileWallAssembly(walls, openings, height) {
-  const byWall = walls.map(wall => ({ wall, runs: wallRuns(wall) }));
-  const runs = byWall.flatMap(item => item.runs);
+  const { byWall, runs, cornerFills } = prepareWalls(walls);
   const bodies = byWall.map(({ wall, runs }) => ringPolygon(regularizeWallBody(wall, runs)));
+  bodies.push(...cornerFills);
   const hosted = [], unresolved = [];
   for (const opening of openings) {
     const host = hostOpening(opening, runs);
@@ -378,7 +471,7 @@ export function compileWallAssembly(walls, openings, height) {
     const active = hosted.filter(o => midpoint > o.sill_m && midpoint < o.top);
     return { bottom, top, polygons: combinePolygons(footprint, active.map(o => ringPolygon(o.cut)), ClipType.ctDifference) };
   });
-  return { bands, hosted, unresolved };
+  return { bands, hosted, unresolved, wallRuns: new Map(runs.filter(run => run.outline).map(run => [run.wallId, run])) };
 }
 
 export function wallAssemblyGeometry(bands, centerX, centerZ) {

@@ -4,6 +4,7 @@ Verifies image corruption, dimensions, channels, and split distributions.
 Satisfies MLOps Criteria: 'Validation des données' (3/3) and 'Sécurisation des données' (3/3).
 """
 
+import argparse
 import sys
 import hashlib
 from pathlib import Path
@@ -74,5 +75,14 @@ def validate_dataset(data_dir: str = "data/raw/facades") -> bool:
         return False
 
 if __name__ == "__main__":
-    success = validate_dataset()
-    sys.exit(0 if success else 1)
+    parser = argparse.ArgumentParser(description="Validate all facade dataset splits")
+    parser.add_argument("--data-dir", default="data/raw/facades")
+    parser.add_argument("--report", type=Path)
+    args = parser.parse_args()
+    if args.report:
+        args.report.unlink(missing_ok=True)
+    if not validate_dataset(args.data_dir):
+        sys.exit(1)
+    if args.report:
+        args.report.parent.mkdir(parents=True, exist_ok=True)
+        args.report.write_text("passed\n", encoding="utf-8")

@@ -1,9 +1,11 @@
 import React, { useState, useEffect, useRef } from 'react';
 import FacadeWallSelect from './FacadeWallSelect.jsx';
+import FacadeElevationPreview from './FacadeElevationPreview.jsx';
 import axios from 'axios';
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
+import { FURNITURE_PRESETS } from '../hooks/useFurnitureWorkspace.js';
 import { 
   Sparkles, 
   Box, 
@@ -23,18 +25,6 @@ import {
   ExternalLink,
   Info
 } from 'lucide-react';
-
-// A real reference image supplies depth and material cues that flat icons lack.
-const FURNITURE_PRESETS = [
-  {
-    id: 'preset_chair_1',
-    name: 'Upholstered Dining Chair',
-    category: 'chair',
-    desc: 'TripoSR example; assumed height, replace with a measured value',
-    height_m: 0.85,
-    preview_url: '/samples/furniture/chair.png'
-  }
-];
 
 const ROOM_LIBRARY_TYPES = {
   chair: [['dining_chair', 'Dining chair'], ['armchair', 'Armchair'], ['office_chair', 'Office chair']],
@@ -60,11 +50,17 @@ const CMP_LEGEND = [
 
 export default function GenerativeStudio({
   initialTab = 'furniture',
+  furnitureWorkspace,
   layout,
   frontWallId,
   onSelectWall,
   selectedStyle,
   setSelectedStyle,
+  facadeModel = 'pix2pix',
+  setFacadeModel,
+  facadeWorkspace,
+  facadeElevation,
+  appliedFacade,
   numFloors,
   setNumFloors,
   requestFacade,
@@ -75,27 +71,37 @@ export default function GenerativeStudio({
   const [studioTab, setStudioTab] = useState(initialTab);
 
   // --- 2D-to-3D Furniture State ---
-  const [furnitureImageBase64, setFurnitureImageBase64] = useState(FURNITURE_PRESETS[0].preview_url);
-  const [furnitureName, setFurnitureName] = useState(FURNITURE_PRESETS[0].name);
-  const [furnitureCategory, setFurnitureCategory] = useState(FURNITURE_PRESETS[0].category);
-  const [removeBg, setRemoveBg] = useState(true);
-  const [targetHeightM, setTargetHeightM] = useState(FURNITURE_PRESETS[0].height_m);
-  const [isGenerating3D, setIsGenerating3D] = useState(false);
-  const [generatedModel, setGeneratedModel] = useState(null);
+  const {
+    furnitureImageBase64, setFurnitureImageBase64, furnitureName, setFurnitureName,
+    furnitureCategory, setFurnitureCategory, removeBg, setRemoveBg,
+    targetHeightM, setTargetHeightM, isGenerating3D, setIsGenerating3D,
+    generatedModel, setGeneratedModel, libraryType, setLibraryType,
+    saveSuccessMsg, setSaveSuccessMsg, wireframe3D, setWireframe3D,
+    autoRotate3D, setAutoRotate3D, studioError, setStudioError,
+  } = furnitureWorkspace;
   const [customLibrary, setCustomLibrary] = useState([]);
-  const [libraryType, setLibraryType] = useState('');
-  const [saveSuccessMsg, setSaveSuccessMsg] = useState(null);
-  const [wireframe3D, setWireframe3D] = useState(false);
-  const [autoRotate3D, setAutoRotate3D] = useState(true);
 
   // --- Facade Synthesis State ---
-  const [isGeneratingFacade, setIsGeneratingFacade] = useState(false);
-  const [facadeDraft, setFacadeDraft] = useState(null);
-  const [studioError, setStudioError] = useState(null);
+  const [localGeneratingFacade, setLocalGeneratingFacade] = useState(false);
+  const [localFacadeDraft, setLocalFacadeDraft] = useState(null);
+  const isGeneratingFacade = facadeWorkspace ? facadeWorkspace.generating : localGeneratingFacade;
+  const setIsGeneratingFacade = facadeWorkspace ? facadeWorkspace.setGenerating : setLocalGeneratingFacade;
+  const facadeDraft = facadeWorkspace ? facadeWorkspace.draft : localFacadeDraft;
+  const setFacadeDraft = facadeWorkspace ? facadeWorkspace.setDraft : setLocalFacadeDraft;
+  const [facadeModels, setFacadeModels] = useState(null);
+  useEffect(() => {
+    if (studioTab !== 'facade') return;
+    let current = true;
+    axios.get('/facade/models').then(({data}) => { if (current) setFacadeModels(data.models); })
+      .catch(() => { if (current) setFacadeModels([]); });
+    return () => { current = false; };
+  }, [studioTab]);
+  const modelOf = result => result?.model || result?.model_info?.model_id || 'pix2pix';
   const targetWall = layout?.walls.find(wall => wall.id === frontWallId && wall.is_exterior);
-  const appliedFacade = targetWall?.facade_texture;
-  const facadeResult = facadeDraft && facadeDraft.wall_id === frontWallId && facadeDraft.style === selectedStyle
-    ? facadeDraft : appliedFacade?.style === selectedStyle ? appliedFacade : null;
+  const facadeResult = facadeDraft && facadeDraft.wall_id === frontWallId && facadeDraft.style === selectedStyle && modelOf(facadeDraft) === facadeModel
+    ? facadeDraft : appliedFacade?.style === selectedStyle && modelOf(appliedFacade) === facadeModel ? appliedFacade : null;
+  const v3Status = facadeModels?.find(model => model.id === 'v3');
+  const modelReady = facadeModel === 'pix2pix' || Boolean(v3Status?.available);
   const isApplied = Boolean(facadeResult && facadeResult === appliedFacade);
 
   const fileInputRef = useRef(null);
@@ -233,11 +239,16 @@ export default function GenerativeStudio({
         container.removeChild(renderer.domElement);
       }
       renderer.dispose();
+      modelGroupRef.current = null;
+      controls3DRef.current = null;
+      renderer3DRef.current = null;
+      scene3DRef.current = null;
     };
   }, [studioTab]);
 
   // Load GLB model into 3D viewer when generatedModel updates
   useEffect(() => {
+    if (studioTab !== 'furniture') return;
     const modelGroup = modelGroupRef.current;
     if (!modelGroup || !generatedModel?.model_glb_base64) return;
 
@@ -455,7 +466,7 @@ export default function GenerativeStudio({
     setIsGeneratingFacade(true);
     setStudioError(null);
     try {
-      const draft = await requestFacade(selectedStyle);
+      const draft = await requestFacade(selectedStyle, facadeModel);
       if (draft) setFacadeDraft(draft);
     } catch (err) {
       console.error('Facade generation error:', err);
@@ -842,13 +853,39 @@ export default function GenerativeStudio({
           
           {/* Left: Facade Style & Wall Selection Controls */}
           <aside className="generation-sidebar w-96 border-r border-[#1d1d1f]/15 bg-[#efebe2] p-5 flex flex-col space-y-5 overflow-y-auto shrink-0">
+            <fieldset className="space-y-3" disabled={isGeneratingFacade}>
+              <legend className="font-stencil text-xs uppercase tracking-wider">Facade model</legend>
+              <div className="grid grid-cols-2 gap-2">
+                {[
+                  {id:'pix2pix',label:'Pix2Pix',description:'Quick preview · 256 px'},
+                  {id:'v3',label:'Kaggle V3',description:'More detail · 512 px'},
+                ].map(model => <label key={model.id}
+                  className={`flex min-h-20 cursor-pointer flex-col gap-2 rounded-lg border bg-white p-3 text-sm transition-colors duration-300 focus-within:ring-2 focus-within:ring-[#f0500f] ${facadeModel === model.id ? 'border-[#f0500f]' : 'border-[#1d1d1f]/20'}`}>
+                  <span className="flex items-center justify-between gap-2 font-semibold">
+                    {model.label}<input type="radio" name="facade-model" value={model.id} checked={facadeModel === model.id}
+                      onChange={() => { setFacadeModel?.(model.id); setStudioError(null); }}
+                      className="accent-[#f0500f]" aria-label={`${model.label} facade model`} />
+                  </span>
+                  <span className="text-xs text-[#1d1d1f]/70">{model.description}</span>
+                </label>)}
+              </div>
+              <p className="text-xs leading-4 text-[#1d1d1f]/70" role="status">
+                {facadeModel === 'v3'
+                  ? facadeModels === null ? 'Checking V3 availability…'
+                    : v3Status?.available ? 'Experimental V3, trained on Kaggle. Generation may take about a minute on this computer.'
+                    : v3Status?.reason || 'V3 availability could not be checked. Make sure the backend is running.'
+                  : 'The original local Pix2Pix model. Designed for quick facade previews.'}
+              </p>
+            </fieldset>
             <div>
               <label className="font-stencil text-xs uppercase tracking-wider text-[#1d1d1f] flex items-center space-x-1.5 mb-1.5">
                 <Building2 className="w-3.5 h-3.5 text-[#f0500f]" />
-                <span>01 / Choose an exterior wall</span>
+                <span>01 / Choose {facadeElevation ? 'an exterior side' : 'an exterior wall'}</span>
               </label>
               <div className="p-3 bg-white rounded-xl border border-[#1d1d1f]/15 space-y-2 text-xs">
-                <p className="text-[#1d1d1f]/70">Click a wall on the map or choose one from the list.</p>
+                <p className="text-[#1d1d1f]/70">{facadeElevation
+                  ? 'Choose a side to generate one facade across its storeys.'
+                  : 'Click a wall on the map or choose one from the list.'}</p>
                 <FacadeWallSelect layout={layout} value={frontWallId} disabled={isGeneratingFacade} showMap
                   onChange={wallId => {
                     setFacadeDraft(null);
@@ -856,8 +893,9 @@ export default function GenerativeStudio({
                     onSelectWall(wallId);
                   }} />
                 <div className="flex justify-between">
-                  <span className="text-[#1d1d1f]/60">{layout?.storeys?.length ? 'Facade level' : 'Storeys'}</span>
-                  {layout?.storeys?.length ? <span>{layout.storeys.find(level => level.id === layout.walls.find(wall => wall.id === frontWallId)?.level_id)?.label || 'Selected wall'}</span> : (
+                  <span className="text-[#1d1d1f]/60">{facadeElevation ? 'Selected elevation' : layout?.storeys?.length ? 'Facade level' : 'Storeys'}</span>
+                  {facadeElevation ? <span>{facadeElevation.side} · {facadeElevation.floorCount} {facadeElevation.floorCount === 1 ? 'storey' : 'storeys'}</span>
+                    : layout?.storeys?.length ? <span>{layout.storeys.find(level => level.id === targetWall?.level_id)?.label || 'Selected wall'}</span> : (
                   <div className="flex items-center space-x-1">
                     {[1, 2, 3].map(fl => (
                       <button
@@ -886,7 +924,8 @@ export default function GenerativeStudio({
                 <Palette className="w-3.5 h-3.5 text-[#f0500f]" />
                 <span>02 / Material direction</span>
               </label>
-              <p className="text-xs text-[#1d1d1f]/70">{selectedStyle ? 'Click the selected material again to use the default facade.' : 'Default facade selected.'}</p>
+              <p className="text-xs text-[#1d1d1f]/70">{selectedStyle ? 'Click the selected material again to keep the model’s default finish.' : 'The model’s default finish is selected.'}</p>
+              {facadeModel === 'v3' && <p className="text-xs text-[#1d1d1f]/70">Optional surface finishes are applied after generation. V3 material matching is experimental.</p>}
 
               <div className="space-y-2">
                 {FACADE_STYLES.map(st => (
@@ -913,19 +952,20 @@ export default function GenerativeStudio({
             <div className="sticky bottom-0 z-10 space-y-2 bg-[#efebe2] py-2">
             <button
               data-testid="generate-facade"
+              aria-busy={isGeneratingFacade}
               onClick={handleGenerateFacade}
-              disabled={!targetWall || isGeneratingFacade}
+              disabled={!targetWall || isGeneratingFacade || !modelReady}
               className="w-full h-11 px-5 rounded-full bg-[#f0500f] hover:bg-[#d8450a] text-white font-stencil text-xs uppercase tracking-wider flex items-center justify-center space-x-2 transition-all shadow-md shadow-[#f0500f]/20 disabled:opacity-50"
             >
               {isGeneratingFacade ? (
                 <>
                   <RefreshCw className="w-4 h-4 animate-spin" />
-                  <span>Generating facade…</span>
+                  <span>Generating with {facadeModel === 'v3' ? 'V3' : 'Pix2Pix'}…</span>
                 </>
               ) : (
                 <>
                   <Sparkles className="w-4 h-4" />
-                  <span>Generate facade</span>
+                  <span>Generate with {facadeModel === 'v3' ? 'V3' : 'Pix2Pix'}</span>
                 </>
               )}
             </button>
@@ -933,14 +973,14 @@ export default function GenerativeStudio({
               <button type="button" onClick={handleApplyFacadeTo3D} data-testid="apply-facade"
                 disabled={isGeneratingFacade}
                 className="flex h-10 w-full items-center justify-center gap-2 rounded-full bg-[#1d1d1f] px-3 text-xs font-bold text-white disabled:opacity-40">
-                <Check size={16} /> Apply to this wall
+                <Check size={16} /> {facadeElevation ? 'Apply to this side' : 'Apply to this wall'}
               </button>
             )}
             {isApplied && (
               <div className="rounded-lg border border-emerald-700/30 bg-emerald-50 p-2 text-xs text-emerald-900" role="status">
-                <p><strong>Applied to this wall.</strong> Pick another wall to continue.</p>
+                <p><strong>{facadeElevation ? 'Applied to this side.' : 'Applied to this wall.'}</strong> Pick another facade to continue.</p>
                 <button type="button" onClick={onViewFacadeIn3D} className="mt-1 inline-flex items-center gap-1 font-bold underline">
-                  <Eye size={15} /> View this wall in 3D
+                  <Eye size={15} /> {facadeElevation ? 'View this side in 3D' : 'View this wall in 3D'}
                 </button>
               </div>
             )}
@@ -969,7 +1009,7 @@ export default function GenerativeStudio({
                 </p>
 
                 <div className="flex-1 w-full bg-[#0030ff]/10 rounded-xl overflow-hidden border border-[#1d1d1f]/10 flex items-center justify-center p-3 min-h-[280px]">
-                  {facadeResult?.sketch_base64 ? (
+                  {facadeElevation ? <FacadeElevationPreview elevation={facadeElevation} /> : facadeResult?.sketch_base64 ? (
                     <img
                       src={facadeResult.sketch_base64}
                       alt="Semantic Sketch"
@@ -989,7 +1029,7 @@ export default function GenerativeStudio({
                     Layout key
                   </span>
                   <div className="grid grid-cols-3 gap-2 text-[10.5px] font-mono">
-                    {CMP_LEGEND.map(item => (
+                    {(facadeElevation ? CMP_LEGEND.slice(0, 3) : CMP_LEGEND).map(item => (
                       <div key={item.label} className="flex items-center space-x-1.5 bg-[#efebe2]/60 px-2 py-1 rounded">
                         <span
                           className="w-3 h-3 rounded-sm border border-black/20 shrink-0"
@@ -1024,8 +1064,11 @@ export default function GenerativeStudio({
                   {isGeneratingFacade ? (
                     <div className="flex flex-col items-center justify-center space-y-2 text-[#f0500f]">
                       <RefreshCw className="w-8 h-8 animate-spin" />
-                      <span className="font-mono text-xs">Neural Inference in Progress...</span>
+                      <span className="font-mono text-xs">Generating with {facadeModel === 'v3' ? 'Kaggle V3' : 'Pix2Pix'}…</span>
+                      {facadeModel === 'v3' && <span className="text-xs text-[#1d1d1f]/70">Building your texture on this computer. You can keep working in the studio.</span>}
                     </div>
+                  ) : facadeElevation && facadeResult?.texture_base64 ? (
+                    <FacadeElevationPreview elevation={facadeElevation} texture={facadeResult.texture_base64} bounds={facadeResult.uv_bounds} />
                   ) : facadeResult?.texture_base64 ? (
                     <img
                       src={facadeResult.texture_base64}
@@ -1040,7 +1083,7 @@ export default function GenerativeStudio({
                 </div>
 
                 <div className="mt-4 pt-3 border-t border-[#1d1d1f]/10 flex items-center justify-between text-xs font-mono text-[#1d1d1f]/60">
-                  <span>{facadeResult ? `Aspect ratio preserved · ${facadeResult.model_info?.resolution || 256}px` : 'Ready to generate'}</span>
+                  <span>{facadeResult ? `${modelOf(facadeResult) === 'v3' ? 'Kaggle V3' : 'Pix2Pix'} · ${facadeResult.model_info?.resolution || 256}px` : 'Ready to generate'}</span>
                   {facadeResult && <span className="text-[#f0500f] font-semibold">Texture preview</span>}
                 </div>
                 {facadeResult?.model_info?.finish && (
@@ -1054,14 +1097,14 @@ export default function GenerativeStudio({
             <div className="facade-result-bar mt-6 p-4 bg-white rounded-2xl border border-[#1d1d1f]/15 flex flex-wrap items-center justify-between gap-3 shadow-md">
               <div className="flex items-center space-x-2 text-xs font-mono text-[#1d1d1f]/70">
                 <Info className="w-4 h-4 text-[#f0500f]" />
-                <span>{layout ? 'Each exterior wall keeps its own finish.' : 'Create a floorplan to apply a finish to your house.'}</span>
+                <span>{facadeElevation ? 'Each exterior side keeps its own finish.' : layout ? 'Each exterior wall keeps its own finish.' : 'Create a floorplan to apply a finish to your house.'}</span>
               </div>
 
               <div className="flex items-center space-x-3">
                 {facadeResult?.texture_base64 && (
                   <a
                     href={facadeResult.texture_base64}
-                    download={`facade_${(selectedStyle ?? 'default').toLowerCase().replace(/\s+/g, '_')}.png`}
+                    download={`facade_${facadeModel}_${(selectedStyle ?? 'default').toLowerCase().replace(/\s+/g, '_')}.png`}
                     className="h-10 px-4 rounded-full bg-white hover:bg-[#efebe2] border border-[#1d1d1f]/30 font-stencil text-xs uppercase tracking-wider text-[#1d1d1f] flex items-center space-x-1.5 transition-all shadow-xs"
                   >
                     <Download className="w-3.5 h-3.5 text-[#f0500f]" />

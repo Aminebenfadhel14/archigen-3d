@@ -44,8 +44,12 @@ export default function ControlPanel({
   imageUrl,
   referenceLevels,
   isTracedSample,
+  uploadInputRef,
+  floorPanelCount = 0,
+  onArrangeFloors,
 }) {
-  const input = useRef(null);
+  const internalInput = useRef(null);
+  const input = uploadInputRef || internalInput;
   const [dragging, setDragging] = useState(false);
   const upload = (file) => {
     if (file && ['image/png', 'image/jpeg'].includes(file.type)) onFileUpload(file);
@@ -91,7 +95,7 @@ export default function ControlPanel({
         </button>
         <div className="file-caption">
           <FileImage size={14} />
-          <span>{fileName || 'Sample floorplan'}</span>
+          <span>{fileName || 'No floorplan uploaded'}</span>
           <span className="file-type">PNG / JPG</span>
         </div>
         <p className="field-help">Drop a drawing here, or click to browse.</p>
@@ -138,10 +142,16 @@ export default function ControlPanel({
             ))}
           </div>
         </>}
+        {layout && <div className="floor-arrangement-control">
+          <button className="secondary-action full-width" disabled={isAnalyzing} onClick={onArrangeFloors} data-testid="arrange-floors">
+            <ChevronDown size={15} />{layout.metadata?.floor_registration_review ? 'Review floor arrangement' : 'Arrange floors'}
+          </button>
+          <p className="field-help">{floorPanelCount > 1 ? `${floorPanelCount} separate drawing regions detected. Assign floors and align matching corners.` : 'Multi-floor sheet? Mark its drawings, assign floors and preview their alignment.'}</p>
+        </div>}
         <button
           className="primary-action full-width analyze-action"
           onClick={onRunAnalysis}
-          disabled={isAnalyzing}
+          disabled={isAnalyzing || !fileName}
         >
           {isAnalyzing ? <RefreshCw className="animate-spin" size={16} /> : <Sparkles size={16} />}
           {isTracedSample
@@ -157,7 +167,7 @@ export default function ControlPanel({
           </h2>
           <ChevronDown size={16} />
         </summary>
-        <p className="field-help">Select a wall and choose its finish.</p>
+        <p className="field-help">Select an exterior facade and choose its finish.</p>
         <FacadeWallSelect layout={layout} value={frontWallId} onChange={onSelectWall} disabled={isGeneratingFacade} />
         <p className="field-help">{selectedStyle ? 'Click the selected material again to use the default facade.' : 'Default facade selected.'}</p>
         <div className="material-options">

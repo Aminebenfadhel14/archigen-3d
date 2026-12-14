@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Sparkles, RefreshCw, Trash2, X, AlertCircle, AlertTriangle, CheckCircle2, ChevronRight, Info, Layers, Compass, Eye } from 'lucide-react';
+import { Sparkles, RefreshCw, Trash2, X, AlertCircle, AlertTriangle, CheckCircle2, ChevronRight, Info, Layers, Compass, Eye, Move } from 'lucide-react';
 import { FURNITURE_FINISHES } from '../geometry/furnitureAppearance.js';
 
 const PRESET_OPTIONS = Object.entries(FURNITURE_FINISHES);
@@ -276,14 +276,15 @@ export default function RoomDesignPanel({
           <div className="bg-[#2a7a6e]/10 border border-[#2a7a6e]/30 p-2.5 rounded-sm space-y-1.5">
             <div className="flex items-center justify-between text-[#2a7a6e] font-semibold text-[11px]">
               <div className="flex items-center gap-1">
-                <CheckCircle2 className="w-3.5 h-3.5" />
-                <span>Clear doors and walking routes</span>
+                {meta.manual_placement ? <Move className="w-3.5 h-3.5" /> : <CheckCircle2 className="w-3.5 h-3.5" />}
+                <span>{meta.manual_placement ? 'Manually arranged' : 'Clear doors and walking routes'}</span>
               </div>
               <span className="text-[10px]">{items.length} items</span>
             </div>
-            {meta.layout_options > 1 && <p className="text-[10px]">{meta.layout_options} validated layouts found</p>}
+            {!meta.manual_placement && meta.layout_options > 1 && <p className="text-[10px]">{meta.layout_options} validated layouts found</p>}
+            {meta.manual_placement && <p className="text-[10px]">Review walking routes after moving pieces.</p>}
             {items.some(item => item.scale?.[0] < .99) && <p className="text-[10px] text-[#2a7a6e]">Furniture sized to fit this room</p>}
-            <p className="text-[10px] text-[#1d1d1f]/70">Select a piece here or in 3D to open its catalog.</p>
+            <p className="text-[10px] text-[#1d1d1f]/70">Drag pieces in 3D to move them. Click a piece to change its design.</p>
             <ul className="space-y-1 overflow-y-auto text-[10px] text-[#1d1d1f]/80 max-h-36">
               {items.map(item => (
                 <li key={item.item_id}>

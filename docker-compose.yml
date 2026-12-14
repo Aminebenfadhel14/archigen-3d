@@ -10,7 +10,7 @@ services:
       - "127.0.0.1:${ARCHIGEN_API_PORT:-8000}:8000"
     environment:
       - ENVIRONMENT=production
-      - ARCHIGEN_FACADE_EXPERIMENT=/app/models/saved/facade512_experiment/generator.onnx
+      - ARCHIGEN_FACADE_EXPERIMENT=${ARCHIGEN_FACADE_EXPERIMENT:-}
       - ARCHIGEN_CUSTOM_LIBRARY=/app/library
       - ARCHIGEN_FURNITURE_SERVICE_URL=${ARCHIGEN_FURNITURE_SERVICE_URL-http://host.docker.internal:8001}
       - OMP_NUM_THREADS=2
@@ -45,5 +45,30 @@ services:
         condition: service_healthy
     restart: "no"
 
+  mlflow:
+    image: ghcr.io/mlflow/mlflow:v3.16.1
+    container_name: archigen_mlflow
+    entrypoint: ["python", "/mlflow-source/docker/mlflow/start.py"]
+    ports:
+      - "127.0.0.1:${ARCHIGEN_MLFLOW_PORT:-5000}:5000"
+    volumes:
+      - mlflow_data:/tracking
+      - type: bind
+        source: .
+        target: /mlflow-source
+        read_only: true
+      - type: bind
+        source: ./mlruns
+        target: /tracking/artifacts/legacy
+        read_only: true
+    healthcheck:
+      test: ["CMD", "python", "-c", "from urllib.request import urlopen; urlopen('http://127.0.0.1:5000/health', timeout=5).close()"]
+      interval: 10s
+      timeout: 7s
+      retries: 5
+      start_period: 30s
+    restart: "no"
+
 volumes:
   furniture_library:
+  mlflow_data:

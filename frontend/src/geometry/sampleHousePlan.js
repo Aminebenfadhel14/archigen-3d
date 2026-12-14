@@ -1,4 +1,4 @@
-import { wallStrip } from './houseGeometry.js';
+import { alignDrawingLevels, wallStrip } from './houseGeometry.js';
 import { STOREY_HEIGHT_M, DOOR_HEIGHT_M, WINDOW_HEIGHT_M, WINDOW_SILL_M } from './buildingDimensions.js';
 
 // Traced against the bundled drawing at a reference image size of 1832 × 1344.
@@ -94,9 +94,25 @@ const DRAWINGS = [
 
 export const SAMPLE_FRONT_WALL = 'ground_east';
 
+const sampleCanvasPoint = ([x, y]) => [x * 512 / 1832, 68 + y * 375 / 1344];
+
+// Supply the known sheet registration without substituting traced walls or room
+// classifications for the uploaded image's actual model predictions.
+export function registerSampleFloorLevels(layout) {
+  const scale = layout.metadata.scale_meters_per_pixel;
+  const meters = point => sampleCanvasPoint(point).map(value => value * scale);
+  const registered = alignDrawingLevels(layout, ...DRAWINGS.map(drawing => meters(drawing.anchor)));
+  return {
+    ...registered,
+    storeys: registered.storeys.map((level, index) => ({
+      ...level, floorVoids: DRAWINGS[index].voids.map(ring => ring.map(meters)),
+    })),
+    metadata: { ...layout.metadata, level_alignment_source: 'bundled_sample_registration' },
+  };
+}
+
 export function createSampleHouse(scale = .03) {
-  const pixel = ([x, y]) => [x * 512 / 1832, 68 + y * 375 / 1344];
-  const meters = point => pixel(point).map(value => value * scale);
+  const meters = point => sampleCanvasPoint(point).map(value => value * scale);
   const lowerAnchor = meters(DRAWINGS[0].anchor);
   const walls = [], rooms = [], doors = [], windows = [];
   const storeys = DRAWINGS.map(drawing => {

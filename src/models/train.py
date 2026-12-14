@@ -8,6 +8,7 @@ Features:
 - MLflow Tracking & Comparison with Baseline.
 """
 
+import argparse
 import os
 import sys
 from pathlib import Path
@@ -51,7 +52,7 @@ def load_config(config_path: str = "configs/params.yaml") -> dict:
     with open(config_path, "r") as f:
         return yaml.safe_load(f)
 
-def train(config_path: str = "configs/params.yaml", epochs_override: int = None):
+def train(config_path: str = "configs/params.yaml", epochs_override: int = None, candidate_dir: Path | None = None):
     config = load_config(config_path)
     seed_everything(config["project"]["seed"])
 
@@ -59,8 +60,8 @@ def train(config_path: str = "configs/params.yaml", epochs_override: int = None)
     print(f"[DEVICE] Training will run on: {device}")
 
     # Output directories
-    models_dir = Path("models/saved")
-    samples_dir = Path("models/samples")
+    models_dir = candidate_dir or Path("models/saved")
+    samples_dir = candidate_dir / "samples" if candidate_dir else Path("models/samples")
     models_dir.mkdir(parents=True, exist_ok=True)
     samples_dir.mkdir(parents=True, exist_ok=True)
 
@@ -86,6 +87,8 @@ def train(config_path: str = "configs/params.yaml", epochs_override: int = None)
     batch_size = config["training"]["batch_size"]
     train_loader = DataLoader(train_dataset, batch_size=batch_size, shuffle=True, drop_last=True)
     val_loader = DataLoader(val_dataset, batch_size=4, shuffle=False)
+    if not len(train_loader) or not len(val_loader):
+        raise ValueError("Training requires a full training batch and a nonempty validation split.")
 
     print(f"[DATA] Train samples: {len(train_dataset)} (Augmentation: {use_aug}), Val samples: {len(val_dataset)}")
 
@@ -130,6 +133,8 @@ def train(config_path: str = "configs/params.yaml", epochs_override: int = None)
     )
 
     epochs = epochs_override if epochs_override is not None else config["training"]["epochs"]
+    if epochs < 1:
+        raise ValueError("Training requires at least one epoch.")
     decay_start = config["training"].get("lr_decay_start_epoch", epochs // 2)
 
     def lr_lambda(ep):
@@ -145,12 +150,15 @@ def train(config_path: str = "configs/params.yaml", epochs_override: int = None)
     generator_ema = ModelEMA(generator, decay=ema_decay) if use_ema else None
 
     # 5. MLflow Tracking Setup
-    mlflow.set_tracking_uri(config["mlflow"]["tracking_uri"])
+    mlflow.set_tracking_uri(os.getenv("MLFLOW_TRACKING_URI") or config["mlflow"]["tracking_uri"])
     mlflow.set_experiment(config["project"]["experiment_name"])
 
     run_name = config["project"].get("run_name", "pix2pix_perceptual_sharpness_100ep")
 
     with mlflow.start_run(run_name=run_name) as run:
+        from src.tracking.tags import tag_training_run
+        tag_training_run('facade', 'CMP', 'UNet-PatchGAN', config['data']['image_size'],
+                         variant='perceptual-ema' if use_ema else 'perceptual')
         print(f"[MLFLOW] Run '{run_name}' started with ID: {run.info.run_id}")
         
         # Log all hyperparameters
@@ -175,8 +183,10 @@ def train(config_path: str = "configs/params.yaml", epochs_override: int = None)
             "use_spectral_norm": config["model"]["discriminator"]["use_spectral_norm"]
         })
 
-        best_val_lpips = 999.0
-        best_val_lpips_ema = 999.0
+        best_val_lpips = float("inf")
+        best_val_lpips_ema = float("inf")
+        candidate = models_dir / "candidate.pth" if candidate_dir else None
+        candidate_saved = False
 
 
         for epoch in range(1, epochs + 1):
@@ -323,19 +333,26 @@ def train(config_path: str = "configs/params.yaml", epochs_override: int = None)
             # Checkpoint best model based on LPIPS (perceptual sharpness)
             if avg_val_lpips < best_val_lpips:
                 best_val_lpips = avg_val_lpips
-                best_ckpt_path = models_dir / "generator_perceptual_best.pth"
-                torch.save(generator.state_dict(), best_ckpt_path)
-                print(f"  -> [CHECKPOINT] New best LPIPS model saved (LPIPS: {best_val_lpips:.4f}, SSIM: {avg_val_ssim:.4f})")
+                if candidate is None or generator_ema is None:
+                    torch.save(generator.state_dict(), candidate or models_dir / "generator_perceptual_best.pth")
+                    candidate_saved = candidate is not None
+                    print(f"  -> [CHECKPOINT] New best LPIPS model saved (LPIPS: {best_val_lpips:.4f}, SSIM: {avg_val_ssim:.4f})")
 
             # Checkpoint best EMA model
             if generator_ema is not None and avg_val_lpips_ema < best_val_lpips_ema:
                 best_val_lpips_ema = avg_val_lpips_ema
-                best_ema_path = models_dir / "generator_perceptual_ema_best.pth"
-                torch.save(generator_ema.ema_model.state_dict(), best_ema_path)
+                torch.save(generator_ema.ema_model.state_dict(), candidate or models_dir / "generator_perceptual_ema_best.pth")
+                candidate_saved = candidate is not None
                 print(f"  -> [CHECKPOINT] New best EMA model saved (LPIPS: {best_val_lpips_ema:.4f})")
 
 
-        # 6. Save final model to MLflow Model Registry
+        if candidate is not None:
+            if not candidate_saved:
+                raise RuntimeError("No candidate checkpoint met the validation criteria.")
+            mlflow.log_artifact(str(candidate), artifact_path="candidate")
+            return
+
+        # Preserve registration for standalone historical training runs.
         print("[MLFLOW] Registering Enhanced Generator model ...")
         generator_cpu = generator.to("cpu")
         mlflow.pytorch.log_model(
@@ -347,5 +364,9 @@ def train(config_path: str = "configs/params.yaml", epochs_override: int = None)
         print("[SUCCESS] Enhanced training pipeline and Model Registry registration completed successfully!")
 
 if __name__ == "__main__":
-    epochs = int(sys.argv[1]) if len(sys.argv) > 1 else None
-    train(epochs_override=epochs)
+    parser = argparse.ArgumentParser(description="Train the Pix2Pix facade model")
+    parser.add_argument("epochs", nargs="?", type=int)
+    parser.add_argument("--config", default="configs/params.yaml")
+    parser.add_argument("--candidate-dir", type=Path)
+    args = parser.parse_args()
+    train(args.config, args.epochs, args.candidate_dir)

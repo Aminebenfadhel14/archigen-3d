@@ -1,0 +1,161 @@
+{
+  "schema_version": 1,
+  "repository": "ayebkalil/archigen-3d",
+  "snapshot_date": "2026-11-18",
+  "branches": [
+    {
+      "branch": "amine/docker-gpu-persistence",
+      "commit": "1fd978027733be2953c3dbd3491a3a207163f334",
+      "tag": "snapshot/2026-11-18/amine/docker-gpu-persistence"
+    },
+    {
+      "branch": "amine/fullstack-lead",
+      "commit": "f8ac87b70cff114056245715b43444e182e0a906",
+      "tag": "snapshot/2026-11-18/amine/fullstack-lead"
+    },
+    {
+      "branch": "amine_implementer_le_modele_stable_diffusion",
+      "commit": "91704dfb9eba9b23a6fc79698bb14c6ace5307f4",
+      "tag": "snapshot/2026-11-18/amine_implementer_le_modele_stable_diffusion"
+    },
+    {
+      "branch": "amine_mlflow",
+      "commit": "3553ca8ed49289eeef2700cb7a6756e721d157e4",
+      "tag": "snapshot/2026-11-18/amine_mlflow"
+    },
+    {
+      "branch": "codex/facade-controlnet-kaggle-mlflow",
+      "commit": "c82bcfbd5ab464f6b2f2289f8a9a9f579ee6a44d",
+      "tag": "snapshot/2026-11-18/codex/facade-controlnet-kaggle-mlflow"
+    },
+    {
+      "branch": "codex/facade-material-controlnet-v3",
+      "commit": "a8d70626e9b7bb5c2a27da6de6127d836f401c3b",
+      "tag": "snapshot/2026-11-18/codex/facade-material-controlnet-v3"
+    },
+    {
+      "branch": "codex/facade-semantic-controlnet-v2",
+      "commit": "c7e6c2ceda312da90cb0a7c253a94d492842d4de",
+      "tag": "snapshot/2026-11-18/codex/facade-semantic-controlnet-v2"
+    },
+    {
+      "branch": "codex/facade-v3-reference-locked",
+      "commit": "11b5d87042d6d275704a6f8ba536263b8be2f2d8",
+      "tag": "snapshot/2026-11-18/codex/facade-v3-reference-locked"
+    },
+    {
+      "branch": "codex/fix-facade512-distribution",
+      "commit": "6c1c73a928d4b446484f3a26bdec1bc27c9a612b",
+      "tag": "snapshot/2026-11-18/codex/fix-facade512-distribution"
+    },
+    {
+      "branch": "codex/fix-model-distribution",
+      "commit": "cedd956aa9b4956c0a04894e6b22a969eb482e70",
+      "tag": "snapshot/2026-11-18/codex/fix-model-distribution"
+    },
+    {
+      "branch": "develop",
+      "commit": "056d0ccea0edcdde9275e0d75ebd344ecc2bda0e",
+      "tag": "snapshot/2026-11-18/develop"
+    },
+    {
+      "branch": "experiment/baseline-pix2pix-100ep",
+      "commit": "77313d501bff14ee84b9c24633a41d976cdd578a",
+      "tag": "snapshot/2026-11-18/experiment/baseline-pix2pix-100ep"
+    },
+    {
+      "branch": "experiment/enhanced-pix2pix-200ep",
+      "commit": "352a76ee730529b612fe394ef7e77e254164e2a6",
+      "tag": "snapshot/2026-11-18/experiment/enhanced-pix2pix-200ep"
+    },
+    {
+      "branch": "experiment/facade-diffusion-control",
+      "commit": "791d2b3196c1e54fca855c96cf7428914727e8f5",
+      "tag": "snapshot/2026-11-18/experiment/facade-diffusion-control"
+    },
+    {
+      "branch": "experiment/facade-photorealism-512",
+      "commit": "3dc23fca0397afd660a3fdc3b65f027445a26011",
+      "tag": "snapshot/2026-11-18/experiment/facade-photorealism-512"
+    },
+    {
+      "branch": "experiment/floorplan-style-adaptation",
+      "commit": "acfd336db91f0bfa37f8a1a6757e911079973b48",
+      "tag": "snapshot/2026-11-18/experiment/floorplan-style-adaptation"
+    },
+    {
+      "branch": "experiment/furniture-reconstruction-quality",
+      "commit": "5b32a0a9ddb0d11fe364e66f190198c346ec87bf",
+      "tag": "snapshot/2026-11-18/experiment/furniture-reconstruction-quality"
+    },
+    {
+      "branch": "experiment/model-refinement-and-robustness",
+      "commit": "883ee19df23c7e956c30ebe8ebd0fc63cb547087",
+      "tag": "snapshot/2026-11-18/experiment/model-refinement-and-robustness"
+    },
+    {
+      "branch": "experiment/perceptual-sharpness-pix2pix",
+      "commit": "36ec4e3d6cf68c2ec497361fd6805a17d00de66f",
+      "tag": "snapshot/2026-11-18/experiment/perceptual-sharpness-pix2pix"
+    },
+    {
+      "branch": "experiment/studio-interface-design",
+      "commit": "17b96865554e6a2007a02fc49833abcd13b95cb1",
+      "tag": "snapshot/2026-11-18/experiment/studio-interface-design"
+    },
+    {
+      "branch": "feature/floorplan-segmentation-3d",
+      "commit": "2fa521a97a9476721e86e1a0c8857114993428f1",
+      "tag": "snapshot/2026-11-18/feature/floorplan-segmentation-3d"
+    },
+    {
+      "branch": "feature/room-design",
+      "commit": "056d0ccea0edcdde9275e0d75ebd344ecc2bda0e",
+      "tag": "snapshot/2026-11-18/feature/room-design"
+    },
+    {
+      "branch": "khalil/dl-generative-lead",
+      "commit": "616e2e5d31100601e657ff87e6221026d9693010",
+      "tag": "snapshot/2026-11-18/khalil/dl-generative-lead"
+    },
+    {
+      "branch": "khawla/mlops-vision-lead",
+      "commit": "616e2e5d31100601e657ff87e6221026d9693010",
+      "tag": "snapshot/2026-11-18/khawla/mlops-vision-lead"
+    },
+    {
+      "branch": "main",
+      "commit": "f41a494f709a50b1aae8f33b5d15676be5ff9be3",
+      "tag": "snapshot/2026-11-18/main"
+    },
+    {
+      "branch": "release/v1.0-defense-models",
+      "commit": "2fa521a97a9476721e86e1a0c8857114993428f1",
+      "tag": "snapshot/2026-11-18/release/v1.0-defense-models"
+    }
+  ],
+  "project": {
+    "branch": "main",
+    "commit": "f41a494f709a50b1aae8f33b5d15676be5ff9be3",
+    "tag": "project/archigen-3d/2026-11-18"
+  },
+  "scope": "Committed branch heads only; excludes uncommitted work. Not a model promotion or a semantic-version release.",
+  "published": true,
+  "topics": [
+    "computer-vision",
+    "controlnet",
+    "deep-learning",
+    "dvc",
+    "fastapi",
+    "floorplan",
+    "furniture-reconstruction",
+    "mlflow",
+    "mlops",
+    "pytorch",
+    "stable-diffusion",
+    "threejs",
+    "archigen-3d",
+    "facade-generation"
+  ],
+  "annotated_tags_verified": 27
+}

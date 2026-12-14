@@ -4,11 +4,11 @@ import * as THREE from 'three';
 import { alignDrawingLevels, buildingLevels, clipRoomFloor, compileWallAssembly, fitHouseOpenings, floorFootprints, floorSurfaceGeometry,
   wallAssemblyGeometry, wallStrip } from '../src/geometry/houseGeometry.js';
 import { createSampleHouse } from '../src/geometry/sampleHousePlan.js';
-import { createFacadeGeometry, facadeBounds } from '../src/geometry/facadeGeometry.js';
+import { createFacadeGeometry, facadeBounds, fitFacadeSurface } from '../src/geometry/facadeGeometry.js';
 
 const rectangle = (x, z, w, d) => [[x, z], [x + w, z], [x + w, z + d], [x, z + d]];
-const wall = (id, start, end) => ({ id, axis_meters: [start, end], thickness_m: .2,
-  polygon_meters: wallStrip(start, end, .2) });
+const wall = (id, start, end, thickness = .2, isExterior = false) => ({ id, axis_meters: [start, end], thickness_m: thickness,
+  polygon_meters: wallStrip(start, end, thickness), is_exterior: isExterior });
 const opening = (id, position_meters, width_m, sill_m = 0) => ({ id, position_meters, width_m,
   sill_m, height_m: sill_m ? 1.1 : 2.1 });
 const hit = (geometry, point, direction) => {
@@ -48,6 +48,32 @@ test('walls join at a T and wall geometry leaves usable door and window openings
   geometry.dispose();
 });
 
+test('thick detected walls form a filled L corner without protruding ends', () => {
+  const walls = [wall('front', [-.22, 0], [4, 0], .5, true), wall('return', [0, -.23], [0, 3], .5, true)];
+  const assembly = compileWallAssembly(walls, [], 2.5);
+  const geometry = wallAssemblyGeometry(assembly.bands, 0, 0);
+  assert.equal(assembly.wallRuns.get('front').thickness, .28);
+  assert.ok(hit(geometry, [-.13, 4, -.13], [0, -1, 0]), 'the outer corner is filled');
+  assert.equal(hit(geometry, [-.2, 4, -.02], [0, -1, 0]), 0, 'no wall stub past the corner');
+  assert.equal(hit(geometry, [2, 4, .2], [0, -1, 0]), 0, 'the wall face keeps its narrower width');
+  geometry.dispose();
+});
+
+test('T joints trim a diagonal overshoot and close the gap left by narrowing a thick wall', () => {
+  const walls = [wall('exterior', [0, 0], [8, 0], .5, true),
+    wall('angled', [3.16, -.16], [1, 2], .36), wall('partition', [6, .25], [6, 3], .12),
+    wall('thin-overshoot', [7, -.22], [7, 2], .12)];
+  const assembly = compileWallAssembly(walls, [], 2.5);
+  assert.equal(assembly.wallRuns.get('angled').thickness, .18);
+  assert.equal(assembly.wallRuns.get('partition').thickness, .12);
+  assert.equal(assembly.bands[0].polygons.length, 1);
+  const geometry = wallAssemblyGeometry(assembly.bands, 0, 0);
+  assert.equal(hit(geometry, [3.17, 4, -.17], [0, -1, 0]), 0, 'no diagonal stub beyond the exterior face');
+  assert.equal(hit(geometry, [7, 4, -.19], [0, -1, 0]), 0, 'a thin partition cannot stick through the exterior');
+  assert.ok(hit(geometry, [6, 4, .19], [0, -1, 0]), 'the narrow partition meets the exterior wall');
+  geometry.dispose();
+});
+
 test('detected opening bridges two aligned wall ends and rejects a single unsupported end', () => {
   const spans = [wall('a', [0, 0], [2, 0]), wall('b', [3, 0], [6, 0])];
   const candidate = opening('gap', [2.52, 0], 1);
@@ -69,6 +95,22 @@ test('facade cutout keeps planar UVs and lets rays pass through a window', () =>
   for (let i = 0; i < position.count; i++) {
     assert.ok(Math.abs(uv.getX(i) - (bounds.u_min + position.getX(i) / 8 * (bounds.u_max - bounds.u_min))) < 1e-6);
   }
+  geometry.dispose();
+});
+
+test('facade follows the narrowed wall and keeps its window and UV alignment after trimming', () => {
+  const walls = [wall('front', [-.22, 0], [4, 0], .5, true), wall('cross', [0, -2], [0, 2], .5, true)];
+  const frame = { origin: [-.22, .25], direction: [1, 0], outward: [0, 1], length_m: 4.22 };
+  const window = { ...opening('window', [2, .25], 1, .8), associated_wall: 'front', position_along_wall_m: 2.22 };
+  const assembly = compileWallAssembly(walls, [window], 2.5);
+  const surface = fitFacadeSurface(frame, assembly.wallRuns.get('front'));
+  const geometry = createFacadeGeometry(surface, { u_min: 0, u_max: 1, v_min: 0, v_max: 1 }, 2.5, 0, 0, assembly.hosted);
+  geometry.computeBoundingBox();
+  assert.ok(Math.abs(geometry.boundingBox.min.z - .143) < 1e-6);
+  assert.ok(Math.abs(geometry.boundingBox.min.x) < 1e-6);
+  assert.ok(Math.abs(geometry.attributes.uv.getX(0) - .22 / 4.22) < 1e-6);
+  assert.deepEqual(assembly.hosted[0].host.center, [2, 0]);
+  assert.equal(hit(geometry, [2, 1.3, 1], [0, 0, -1]), 0);
   geometry.dispose();
 });
 

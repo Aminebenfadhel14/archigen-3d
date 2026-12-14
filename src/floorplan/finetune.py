@@ -193,10 +193,12 @@ def run_finetune(
     print(f"[*] Initial Baseline Score: {best_score*100:.2f}% (Wall: {initial_val['merged_wall_iou']*100:.1f}%, Room: {initial_val['room_miou_10']*100:.1f}%, Door: {initial_val['door_iou']*100:.1f}%, Win: {initial_val['win_iou']*100:.1f}%)")
 
     # 5. MLflow Tracking
-    mlflow.set_tracking_uri("sqlite:///mlflow.db")
+    mlflow.set_tracking_uri(os.getenv("MLFLOW_TRACKING_URI") or "sqlite:///mlflow.db")
     mlflow.set_experiment("floorplan-multitask-finetune")
 
     with mlflow.start_run(run_name=f"finetune_cad_aug_{epochs}ep") as run:
+        from src.tracking.tags import tag_training_run
+        tag_training_run('floorplan', 'CubiCasa5K', 'UNet++-ResNet34-dual-head', 512, variant='cad-finetune')
         print(f"[MLFLOW] Started Run ID: {run.info.run_id}")
         mlflow.log_params({
             "epochs": epochs,

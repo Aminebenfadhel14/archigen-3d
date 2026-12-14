@@ -23,9 +23,11 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse, Response
 import io
 import base64
-from typing import Annotated, Optional, List, Dict, Any
+from typing import Annotated, Optional, List, Dict, Any, Literal
+from starlette.concurrency import run_in_threadpool
 from pydantic import BaseModel, Field, TypeAdapter, ValidationError
 from PIL import Image
+from src.models.artifacts import ModelArtifactError
 
 from app.schemas import (
     HealthResponse,
@@ -49,6 +51,10 @@ app = FastAPI(
 
 import threading
 
+@app.exception_handler(ModelArtifactError)
+async def missing_model_handler(request: Request, exc: ModelArtifactError):
+    return JSONResponse(status_code=503, content={"detail": str(exc), "error": "model_artifact_unavailable"})
+
 @app.on_event("startup")
 def preload_models():
     """Pre-warm GPU neural models in a background daemon thread so user requests are instantaneous."""
@@ -61,6 +67,9 @@ def preload_models():
         except Exception as e:
             print(f"[STARTUP] FloorplanPipeline warmup deferred: {e}")
         try:
+            if os.getenv('ARCHIGEN_PREWARM_FURNITURE','0') != '1':
+                print('[STARTUP] Furniture loads on demand to leave memory for facade generation.')
+                return
             if os.getenv("ARCHIGEN_FURNITURE_SERVICE_URL"):
                 print("[STARTUP] Furniture generation uses the native GPU worker.")
                 return
@@ -131,25 +140,39 @@ async def health_check():
     fb_loaded = False
     fb_name = None
     engine_mode = None
+    model_loaded = False
+    facade_loaded = False
+    errors = []
     try:
         from app.floorplan_engine import FloorplanPipeline
         pipeline = FloorplanPipeline.get_instance()
         fb_loaded = (pipeline.fallback_model is not None) or (pipeline.onnx_fallback is not None)
         fb_name = getattr(pipeline, "fallback_model_name", None)
         engine_mode = pipeline.checkpoint_hashes.get("engine_mode")
-    except Exception:
-        pass
+        model_loaded = pipeline.multitask_model is not None or pipeline.onnx_multitask is not None
+        facade_loaded = pipeline.bridge.inference_engine is not None
+        if not model_loaded:
+            errors.append('Floorplan champion is not loaded')
+        if not fb_loaded:
+            errors.append('Floorplan fallback router is not loaded')
+        if not facade_loaded:
+            errors.append('Facade generator is not loaded')
+    except Exception as exc:
+        errors.append(str(exc))
 
-    return HealthResponse(
-        status="healthy",
-        model_loaded=True,
+    result = HealthResponse(
+        status="healthy" if not errors else "not_ready",
+        model_loaded=model_loaded,
         gpu_available=gpu_avail,
         version="1.0.0",
         fallback_router_loaded=fb_loaded,
         fallback_loaded=fb_loaded,
         fallback_model_name=fb_name,
-        engine_mode=engine_mode
+        engine_mode=engine_mode,
+        facade_model_loaded=facade_loaded,
+        readiness_errors=errors,
     )
+    return result if not errors else JSONResponse(status_code=503, content=result.model_dump())
 
 @app.get("/metrics", tags=["Production Monitoring"])
 async def get_monitoring_metrics():
@@ -271,6 +294,9 @@ async def analyze_floorplan(
                 room_type=r["room_type"],
                 surface_m2=r["surface_m2"],
                 confidence=r.get("confidence"),
+                classification_source=r.get("classification_source"),
+                text_confidence=r.get("text_confidence"),
+                recognized_text=r.get("recognized_text"),
                 polygon_points=r["polygon_meters"],
                 edges=r.get("edges"),
                 wall_backed_edge_count=r.get("wall_backed_edge_count")
@@ -310,6 +336,8 @@ async def analyze_floorplan(
     except Exception as e:
         import traceback
         traceback.print_exc()
+        if isinstance(e, ModelArtifactError):
+            raise
         print(f"[FLOORPLAN INFERENCE ERROR]: {e}")
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
@@ -345,10 +373,10 @@ async def generate_photorealistic_render(
         inference_engine = ArchiGenONNXInference()
         generated_png_bytes = inference_engine.generate(content)
         return Response(content=generated_png_bytes, media_type="image/png")
+    except ModelArtifactError:
+        raise
     except Exception as e:
-        # Fallback if running in lightweight test mode without weights
-        print(f"[INFERENCE WARNING] ONNX Runtime error: {e}")
-        return Response(content=content, media_type="image/png")
+        raise HTTPException(status_code=500, detail=f'Facade inference failed: {e}') from e
 
 
 class FacadeGenerateRequest(BaseModel):
@@ -357,18 +385,24 @@ class FacadeGenerateRequest(BaseModel):
     num_floors: Optional[int] = 1
     wall: Optional[Dict[str, Any]] = None
     layout: Optional[Dict[str, Any]] = None
+    model: Literal['pix2pix','v3'] = 'pix2pix'
+    seed: int = Field(default=42,ge=0,le=2147483647)
+
+
+@app.get('/facade/models',tags=['Generative AI'])
+def facade_models():
+    from src.bridge.facade_v3 import model_status
+    return {'models':[{'id':'pix2pix','label':'Pix2Pix','resolution':256,'available':True,'experimental':False},model_status()]}
 
 @app.post("/facade/generate", tags=["Generative AI"])
 async def generate_facade_endpoint(request: FacadeGenerateRequest):
     """
-    On-demand neural facade generation for a specific wall and style.
-    Returns both the input semantic layout sketch (CMP 12-class palette)
-    and the photorealistic cGAN synthesized facade texture.
+    Generate a facade with the selected local Pix2Pix or Kaggle V3 model.
+    Both return the semantic sketch, physical UV bounds and opening coordinates.
     """
     try:
-        from app.floorplan_engine import FloorplanPipeline
-        pipeline = FloorplanPipeline.get_instance()
-        bridge = pipeline.bridge
+        from src.bridge.facade_bridge import FacadeBridge
+        bridge = FacadeBridge
 
         wall = request.wall
         if wall is None and request.layout:
@@ -405,13 +439,24 @@ async def generate_facade_endpoint(request: FacadeGenerateRequest):
         num_floors = 1 if wall.get("level_id") else request.num_floors or 1
         style = request.style
 
-        res = bridge.render_wall_facade(
-            wall=wall,
-            num_floors=num_floors,
-            is_front=True,
-            style=style,
-            material_finish=True,
-        )
+        if request.model == 'v3':
+            from src.bridge.facade_v3 import render_v3_facade
+            try:
+                res = await run_in_threadpool(render_v3_facade,wall,num_floors,style,request.seed)
+            except (OSError,RuntimeError,ValueError) as error:
+                raise HTTPException(status_code=503,detail=str(error)) from error
+            device=res['device']
+        else:
+            from app.floorplan_engine import FloorplanPipeline
+            pipeline = await run_in_threadpool(FloorplanPipeline.get_instance)
+            bridge=pipeline.bridge
+            if getattr(bridge.inference_engine,'neural_style',False):
+                # An old global experiment flag must not change the Pix2Pix option.
+                bridge=await run_in_threadpool(FacadeBridge,allow_experiment=False)
+            res = await run_in_threadpool(bridge.render_wall_facade,wall=wall,num_floors=num_floors,
+                is_front=True,style=style,material_finish=True)
+            res['model_info']={**(res.get('model_info') or {}),'model_id':'pix2pix','label':'Pix2Pix'}
+            device=bridge.device_name
 
         import base64
         photo_b64 = base64.b64encode(res["photo_bytes"]).decode("ascii")
@@ -419,6 +464,7 @@ async def generate_facade_endpoint(request: FacadeGenerateRequest):
 
         return {
             "status": "success",
+            "model": request.model,
             "wall_id": wall.get("id"),
             "style": style,
             "num_floors": num_floors,
@@ -430,13 +476,15 @@ async def generate_facade_endpoint(request: FacadeGenerateRequest):
             "openings": res["openings"],
             "texture_base64": f"data:image/png;base64,{photo_b64}",
             "sketch_base64": f"data:image/png;base64,{sketch_b64}",
-            "device": bridge.device_name
+            "device": device
         }
     except HTTPException:
         raise
     except Exception as e:
         import traceback
         traceback.print_exc()
+        if isinstance(e, ModelArtifactError):
+            raise
         raise HTTPException(status_code=500, detail=f"Facade generation error: {e}")
 
 
@@ -494,6 +542,8 @@ async def generate_furniture_3d_endpoint(request: FurnitureGenerateRequest):
         from src.furniture.service import generate_furniture_response
 
         return generate_furniture_response(request, ImageTo3DGenerator.get_instance())
+    except ModelArtifactError:
+        raise
     except Exception as exc:
         import traceback
         traceback.print_exc()

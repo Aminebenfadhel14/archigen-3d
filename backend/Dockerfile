@@ -3,8 +3,8 @@ FROM python:3.11-slim
 
 WORKDIR /app
 
-# Install curl for healthcheck & network diagnostics
-RUN apt-get update && apt-get install -y --no-install-recommends curl \
+# Install the healthcheck client and CPU OCR for room names printed on plans.
+RUN apt-get update && apt-get install -y --no-install-recommends curl tesseract-ocr tesseract-ocr-eng \
     && rm -rf /var/lib/apt/lists/*
 
 COPY backend/requirements.txt backend/requirements-docker.txt /tmp/
@@ -12,6 +12,7 @@ RUN pip install --no-cache-dir --only-binary=:all: -r /tmp/requirements.txt -r /
     && useradd -m appuser \
     && install -d -o appuser -g appuser /app/library /app/library/custom
 COPY ./models/benchmarks /app/models/benchmarks
+COPY ./models/artifacts.json /app/models/artifacts.json
 COPY ./src /app/src
 COPY ./backend/app /app/app
 

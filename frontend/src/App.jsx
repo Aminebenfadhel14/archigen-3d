@@ -5,12 +5,19 @@ import WorkspaceHeading from './components/WorkspaceHeading';
 import ControlPanel from './components/ControlPanel';
 import Floorplan2DCanvas from './components/Floorplan2DCanvas';
 import Viewer3D from './components/Viewer3D';
-import { createSampleHouse, rescaleSampleHouse, SAMPLE_FRONT_WALL } from './geometry/sampleHousePlan';
+import { registerSampleFloorLevels, rescaleSampleHouse } from './geometry/sampleHousePlan';
+import { isBundledSampleUpload } from './geometry/floorplanImport.js';
+import { Upload } from 'lucide-react';
+import useFurnitureWorkspace from './hooks/useFurnitureWorkspace.js';
 import { buildingLevels, fitHouseOpenings } from './geometry/houseGeometry.js';
+import { buildFacadeElevation, elevationWallFinishes } from './geometry/facadeElevation.js';
 import MetricsSummary from './components/MetricsSummary';
 import RoomDesignPanel from './components/RoomDesignPanel';
 import FacadeModal from './components/FacadeModal';
 import GenerativeStudio from './components/GenerativeStudio';
+import FloorRegistrationDialog from './components/FloorRegistrationDialog.jsx';
+import { detectDrawingPanels, registerDrawingFloors, rescaleFloorRegistrationDraft } from './geometry/floorRegistration.js';
+import { applyFurnitureMove } from './geometry/furniturePlacement.js';
 
 const FurnitureCatalog = React.lazy(() => import('./components/FurnitureCatalog.jsx'));
 
@@ -83,10 +90,11 @@ export default function App() {
   const [pageView, setPageView] = useState('floorplan'); // 'floorplan' | 'generative_studio'
   const [initialStudioTab, setInitialStudioTab] = useState('furniture');
   const [file, setFile] = useState(null);
-  const [imageUrl, setImageUrl] = useState('/sample_floorplan.png');
+  const [imageUrl, setImageUrl] = useState(null);
   const [scale, setScale] = useState(0.03);
   const [numFloors, setNumFloors] = useState(1);
   const [selectedStyle, setSelectedStyle] = useState(null);
+  const [facadeModel, setFacadeModel] = useState('pix2pix');
   const [frontWallId, setFrontWallId] = useState(null);
 
   const [layout, setLayout] = useState(null);
@@ -98,6 +106,10 @@ export default function App() {
   const [errorMsg, setErrorMsg] = useState(null);
   const analysisRequest = React.useRef(0);
   const facadeRevision = React.useRef(0);
+  const floorplanInputRef = React.useRef(null);
+  const furnitureWorkspace = useFurnitureWorkspace();
+  const [showFloorRegistration, setShowFloorRegistration] = useState(false);
+  const floorPanelCount = React.useMemo(() => layout ? detectDrawingPanels(layout).length : 0, [layout]);
 
   // Room Design State (Stage 3)
   const [selectedRoom, setSelectedRoom] = useState(null);
@@ -110,16 +122,16 @@ export default function App() {
   const [facadeDraft, setFacadeDraft] = useState(null);
   const [showFacadeModal, setShowFacadeModal] = useState(false);
   const [facadeFocusTrigger, setFacadeFocusTrigger] = useState(0);
-  const appliedFacade = layout?.walls.find(wall => wall.id === frontWallId)?.facade_texture;
+  const wallFinish = layout?.walls.find(wall => wall.id === frontWallId)?.facade_texture;
+  const facadeElevation = React.useMemo(() => layout && buildFacadeElevation(layout, frontWallId), [layout, frontWallId]);
+  const appliedFacade = facadeElevation ? wallFinish?.elevation : wallFinish;
 
-  // 1. Health check & Initial Demo load
+  // Health check and navigation. Analysis starts only after a user upload.
   useEffect(() => {
     axios
       .get('/health')
       .then((res) => setHealth(res.data))
       .catch((err) => console.log('Backend not reachable yet:', err));
-
-    if (currentView === 'studio' && !file) loadDefaultSample();
 
     // Listen for cross-frame messages from the ARCHIGEN by KKM Hero Showcase
     const handleHash = () => {
@@ -155,53 +167,24 @@ export default function App() {
     }, 3800);
   };
 
-  const loadDefaultSample = async () => {
-    const request = ++analysisRequest.current;
-    try {
-      setIsAnalyzing(true);
-      const urlParams = new URLSearchParams(window.location.search);
-      const sampleParam = urlParams.get('sample');
-      const samplePath = sampleParam === 'fresh_12' ? '/fresh_12.jpg' : '/sample_floorplan.png';
-      const sampleMime = sampleParam === 'fresh_12' ? 'image/jpeg' : 'image/png';
-      const res = await fetch(samplePath);
-      const blob = await res.blob();
-      if (request !== analysisRequest.current) return;
-      const sampleFile = new File([blob], samplePath.replace('/', ''), { type: sampleMime });
-      setFile(sampleFile);
-      setImageUrl(samplePath);
-      const reference = samplePath === '/sample_floorplan.png' ? showSampleReference(scale) : null;
-      await executeAnalysis(sampleFile, scale, numFloors, null, reference);
-    } catch (err) {
-      console.error('Failed to load default sample:', err);
-    } finally {
-      if (request === analysisRequest.current) setIsAnalyzing(false);
-    }
-  };
-
-  const showSampleReference = (sampleScale) => {
-    const reference = createSampleHouse(sampleScale);
-    setLayout(reference);
-    setFrontWallId(SAMPLE_FRONT_WALL);
-    setSelectedStyle(null);
-    setFacadeDraft(null);
-    setSelectedRoom(null);
-    setFurnishingData({});
-    setErrorMsg(null);
-    return reference;
-  };
-
   const handleFileUpload = (uploadedFile) => {
+    setShowFloorRegistration(false);
     setFile(uploadedFile);
     const url = URL.createObjectURL(uploadedFile);
     setImageUrl(url);
     setFrontWallId(null);
     setFacadeDraft(null);
+    setLayout(null);
+    setSelectedRoom(null);
+    setFurnishingData({});
+    setCatalogSelection(null);
     executeAnalysis(uploadedFile, scale, numFloors, null);
   };
 
   const executeAnalysis = async (fileObj, curScale, curFloors, wallId, reference = null) => {
     if (!fileObj) return;
     const request = ++analysisRequest.current;
+    const previousLayout = fileObj === file ? layout : null;
     if (!reference) {
       facadeRevision.current++;
       setFacadeDraft(null);
@@ -225,6 +208,8 @@ export default function App() {
     }
 
     try {
+      const isSampleUpload = !reference && await isBundledSampleUpload(fileObj);
+      if (request !== analysisRequest.current) return;
       const response = await axios.post('/predict/floorplan', formData, {
         headers: { 'Content-Type': 'multipart/form-data' },
       });
@@ -269,6 +254,9 @@ export default function App() {
           room_type: r.room_type,
           surface_m2: r.surface_m2,
           confidence: r.confidence,
+          classification_source: r.classification_source,
+          text_confidence: r.text_confidence,
+          recognized_text: r.recognized_text,
           polygon_meters: r.polygon_points,
         })),
         doors: data.doors || [],
@@ -276,7 +264,25 @@ export default function App() {
         envelope: data.envelope || [],
       };
 
-      setLayout(parsedLayout);
+      let importedLayout = parsedLayout;
+      if (previousLayout?.metadata.floor_registration) {
+        const registration = rescaleFloorRegistrationDraft(previousLayout.metadata.floor_registration,
+          curScale / previousLayout.metadata.scale_meters_per_pixel);
+        try {
+          importedLayout = registerDrawingFloors(parsedLayout, registration);
+        } catch {
+          importedLayout = { ...parsedLayout, metadata: { ...parsedLayout.metadata, floor_registration: registration, floor_registration_review: true } };
+          setErrorMsg('Review your floor arrangement after re-analysis. Your alignment points have been kept; open Arrange floors to update the regions.');
+        }
+      } else if (isSampleUpload) {
+        try {
+          importedLayout = registerSampleFloorLevels(parsedLayout);
+        } catch (error) {
+          console.warn('Sample floor registration unavailable:', error);
+          setErrorMsg('The sample floors could not be aligned. Use Align levels in the 2D plan to select matching corners.');
+        }
+      }
+      setLayout(importedLayout);
       setSelectedRoom(null);
       setFurnishingData({});
 
@@ -343,24 +349,47 @@ export default function App() {
     setFacadeDraft(null);
     const before = [...layout.doors, ...layout.windows];
     const after = [...next.doors, ...next.windows];
-    setLayout({ ...next, walls: next.walls.map(wall => {
+    const invalidElevations = new Set();
+    const walls = next.walls.map(wall => {
       const previous = layout.walls.find(item => item.id === wall.id);
       const openings = after.filter(opening => opening.associated_wall === wall.id);
       const oldOpenings = before.filter(opening => opening.associated_wall === wall.id);
       const sameGeometry = previous?.polygon_meters === wall.polygon_meters &&
         previous?.level_id === wall.level_id && openings.length === oldOpenings.length &&
         openings.every((opening, i) => opening === oldOpenings[i]);
+      if (!sameGeometry && previous?.facade_texture?.elevation) invalidElevations.add(previous.facade_texture.elevation);
       return { ...wall, openings, facade_texture: sameGeometry ? wall.facade_texture : undefined };
-    }) });
+    });
+    for (const wall of layout.walls) {
+      const elevation = wall.facade_texture?.elevation;
+      if (elevation && (!walls.some(item => item.id === wall.id) || next.storeys !== layout.storeys)) {
+        invalidElevations.add(elevation);
+      }
+    }
+    setLayout({ ...next, walls: walls.map(wall => invalidElevations.has(wall.facade_texture?.elevation)
+      ? { ...wall, facade_texture: undefined } : wall) });
     setSelectedRoom(room => next.rooms.find(item => item.id === room?.id) || null);
     if (!next.walls.some(wall => wall.id === frontWallId)) setFrontWallId(next.walls.find(wall => wall.is_exterior)?.id || null);
   };
 
-  const requestFacade = async (style) => {
+  const requestFacade = async (style, model = facadeModel) => {
     const target = layout?.walls.find(wall => wall.id === frontWallId && wall.is_exterior);
     if (!target) throw new Error('Choose an exterior wall.');
     if (isAnalyzing && layout.metadata.source !== 'sample_reference') throw new Error('Wait for floorplan analysis to finish.');
     const revision = facadeRevision.current;
+    if (facadeElevation) {
+      const { panels, openings, frame, height, side, bottom, floorCount } = facadeElevation;
+      const { data } = await axios.post('/facade/generate', {
+        wall: { id: target.id, is_exterior: true, height_m: height, facade_frame: frame, openings,
+          elevation_panels: panels.map(({ x, y, width, height }) => ({ x, y, width, height })) },
+        wall_id: target.id, style, model, num_floors: 1,
+      });
+      if (revision !== facadeRevision.current) return null;
+      if (data?.wall_id !== target.id || !data.texture_base64 || !data.uv_bounds?.panel_uv_rects?.length) {
+        throw new Error('The facade backend did not return the full elevation. Restart the backend and try again.');
+      }
+      return { ...data, side, base_elevation_m: bottom, num_floors: floorCount };
+    }
     const level = buildingLevels(layout, numFloors).find(item => item.walls.includes(target));
     if (!level) throw new Error('The selected wall is outside the building levels.');
     const openings = fitHouseOpenings(level, layout.metadata.scale_meters_per_pixel)
@@ -369,6 +398,7 @@ export default function App() {
       wall: { ...target, height_m: level.unitHeight, openings, facade_texture: undefined },
       wall_id: target.id,
       style,
+      model,
       num_floors: target.level_id ? 1 : numFloors,
     });
     if (revision !== facadeRevision.current) return null;
@@ -377,6 +407,13 @@ export default function App() {
   };
 
   const applyFacade = (finish) => {
+    if (finish.side) {
+      if (!facadeElevation || finish.wall_id !== frontWallId) return;
+      const finishes = elevationWallFinishes(finish, facadeElevation);
+      setLayout(current => current && ({ ...current, walls: current.walls.map(wall => finishes.has(wall.id)
+        ? { ...wall, facade_texture: finishes.get(wall.id) } : wall) }));
+      return;
+    }
     setLayout(current => current && ({
       ...current,
       walls: current.walls.map(wall => wall.is_exterior && wall.id === finish.wall_id
@@ -490,6 +527,17 @@ export default function App() {
     });
   };
 
+  const handleMoveFurniture = move => {
+    if (isDesigning) return false;
+    const result=applyFurnitureMove(layout,furnishingData,move);
+    if (!result.valid) return false;
+    // Recheck the latest state so an old drag cannot overwrite a regenerated layout.
+    setFurnishingData(current=>applyFurnitureMove(layout,current,move).furnishings);
+    setCatalogSelection(null);
+    if (selectedRoom) setSelectedRoom(layout.rooms.find(room=>room.id===result.roomId) || selectedRoom);
+    return true;
+  };
+
   const handleSelectFurniture = async (roomId, itemId) => {
     if (isDesigning) return;
     const room = layout?.rooms.find(candidate => candidate.id === roomId);
@@ -531,7 +579,9 @@ export default function App() {
   const handleRelabelRoom = (roomId, newType) => {
     if (!layout) return;
     const updatedRooms = layout.rooms.map((r) =>
-      r.id === roomId ? { ...r, room_type: newType, confidence: newType === r.room_type ? r.confidence : null } : r
+      r.id === roomId && newType !== r.room_type
+        ? { ...r, room_type: newType, confidence: null, classification_source: 'manual', text_confidence: null, recognized_text: null }
+        : r
     );
     setLayout({ ...layout, rooms: updatedRooms });
     if (selectedRoom?.id === roomId) {
@@ -623,14 +673,21 @@ export default function App() {
         <ErrorBoundary onReset={() => setPageView('floorplan')}>
           <GenerativeStudio
             initialTab={initialStudioTab}
+            furnitureWorkspace={furnitureWorkspace}
             layout={layout}
             frontWallId={frontWallId}
             onSelectWall={handleSelectFrontWall}
             selectedStyle={selectedStyle}
             setSelectedStyle={setSelectedStyle}
+            facadeModel={facadeModel}
+            setFacadeModel={setFacadeModel}
+            facadeWorkspace={{ draft: facadeDraft, setDraft: setFacadeDraft,
+              generating: isGeneratingFacade, setGenerating: setIsGeneratingFacade }}
             numFloors={numFloors}
             setNumFloors={handleSetNumFloors}
             requestFacade={requestFacade}
+            facadeElevation={facadeElevation}
+            appliedFacade={appliedFacade}
             onApplyFacadeTexture={applyFacade}
             onViewFacadeIn3D={viewFacadeIn3D}
             onNavigateToFloorplan={() => setPageView('floorplan')}
@@ -643,6 +700,9 @@ export default function App() {
       <div className="floorplan-shell flex-1 flex overflow-hidden relative">
         {/* Left Sidebar Controls */}
         <ControlPanel
+          uploadInputRef={floorplanInputRef}
+          floorPanelCount={floorPanelCount}
+          onArrangeFloors={() => setShowFloorRegistration(true)}
           referenceLevels={layout?.storeys}
           isTracedSample={layout?.metadata.source === 'sample_reference'}
           fileName={file?.name}
@@ -687,9 +747,22 @@ export default function App() {
 
           <div className={`viewport-deck ${activeTab === 'split' ? 'is-split' : ''} flex-1 flex overflow-hidden relative`}>
             {/* Split View: 2D Canvas + 3D Viewer */}
-            {activeTab === 'split' && (
+            {!imageUrl && (
+              <div className="floorplan-empty-state" data-testid="floorplan-empty">
+                <div className="floorplan-empty-icon"><Upload size={28} strokeWidth={1.5} /></div>
+                <span className="workspace-eyebrow">FROM DRAWING TO SPACE</span>
+                <h2>Your floorplan starts here.</h2>
+                <p>Upload a floorplan to detect its rooms and build your 3D house.</p>
+                <button className="primary-action" onClick={() => floorplanInputRef.current?.click()}>
+                  <Upload size={16} /> Upload floorplan
+                </button>
+                <small>PNG or JPG</small>
+              </div>
+            )}
+            {imageUrl && activeTab === 'split' && (
               <>
                 <Floorplan2DCanvas
+                  onArrangeFloors={() => setShowFloorRegistration(true)}
                   imageUrl={imageUrl}
                   layout={layout}
                   frontWallId={frontWallId}
@@ -711,6 +784,7 @@ export default function App() {
                   onSelectRoom={handleSelectRoom}
                   furnishingData={furnishingData}
                   onSelectFurniture={handleSelectFurniture}
+                  onMoveFurniture={isDesigning ? null : handleMoveFurniture}
                   onClearRoomFurnishings={handleClearDesign}
                   facadeFocusTrigger={facadeFocusTrigger}
                   roomFocusTrigger={roomFocusTrigger}
@@ -719,8 +793,9 @@ export default function App() {
             )}
 
             {/* 2D Only View */}
-            {activeTab === '2d' && (
+            {imageUrl && activeTab === '2d' && (
               <Floorplan2DCanvas
+                onArrangeFloors={() => setShowFloorRegistration(true)}
                 imageUrl={imageUrl}
                 layout={layout}
                 frontWallId={frontWallId}
@@ -736,7 +811,7 @@ export default function App() {
             )}
 
             {/* 3D Only View */}
-            {activeTab === '3d' && (
+            {imageUrl && activeTab === '3d' && (
               <Viewer3D
                 layout={layout}
                 frontWallId={frontWallId}
@@ -746,6 +821,7 @@ export default function App() {
                 onSelectRoom={handleSelectRoom}
                 furnishingData={furnishingData}
                 onSelectFurniture={handleSelectFurniture}
+                onMoveFurniture={isDesigning ? null : handleMoveFurniture}
                 onClearRoomFurnishings={handleClearDesign}
                 facadeFocusTrigger={facadeFocusTrigger}
                 roomFocusTrigger={roomFocusTrigger}
@@ -777,6 +853,9 @@ export default function App() {
       </section>
       )}
 
+      {showFloorRegistration && layout && <FloorRegistrationDialog layout={layout} imageUrl={imageUrl}
+        onClose={() => setShowFloorRegistration(false)}
+        onApply={next => { handleLayoutEdit(next); setSelectedRoom(null); setShowFloorRegistration(false); setActiveTab('3d'); }} />}
       {catalogSelection && furnishingData[catalogSelection.roomId] === catalogSelection.design && (
         <React.Suspense fallback={null}>
           <FurnitureCatalog key={`${catalogSelection.roomId}:${catalogSelection.item.item_id}`}
@@ -790,6 +869,7 @@ export default function App() {
         isOpen={showFacadeModal}
         onClose={() => setShowFacadeModal(false)}
         facadeData={facadeDraft}
+        facadeElevation={facadeElevation}
         onSwitchStyle={handleGenerateFacade}
         isSwitchingStyle={isGeneratingFacade}
         isApplied={appliedFacade === facadeDraft}

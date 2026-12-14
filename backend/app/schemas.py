@@ -11,6 +11,8 @@ class HealthResponse(BaseModel):
     fallback_loaded: bool = Field(default=False, example=True)
     fallback_model_name: Optional[str] = Field(default=None, example="multitask_resnet34_blend_alpha_0_3")
     engine_mode: Optional[str] = Field(default=None, example="ONNX Runtime CPU")
+    facade_model_loaded: bool = False
+    readiness_errors: List[str] = Field(default_factory=list)
 
 class ModelMetadataResponse(BaseModel):
     project_name: str = Field(..., example="ArchiGen 3D (AI HomeByMe)")
@@ -36,6 +38,9 @@ class RoomSegment(BaseModel):
     confidence: Optional[float] = Field(
         default=None, ge=0, le=1, description="Mean model probability of the assigned room type inside its polygon."
     )
+    classification_source: Optional[str] = Field(default=None)
+    text_confidence: Optional[float] = Field(default=None, ge=0, le=1)
+    recognized_text: Optional[str] = Field(default=None)
     polygon_points: List[List[float]] = Field(...)
     edges: Optional[List[Dict[str, Any]]] = Field(default=None)
     wall_backed_edge_count: Optional[int] = Field(default=None)

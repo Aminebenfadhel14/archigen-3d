@@ -6,6 +6,7 @@ Jointly trains:
 Includes Mixed Precision (AMP), Weighted Cross-Entropy + Dice Loss, and full Validation/Test evaluation.
 """
 
+import os
 import sys
 import argparse
 from pathlib import Path
@@ -102,7 +103,7 @@ def train_floorplan_multitask(
     scaler = torch.amp.GradScaler("cuda", enabled=(device.type == "cuda"))
 
     # 5. MLflow Tracking
-    mlflow.set_tracking_uri("sqlite:///mlflow.db")
+    mlflow.set_tracking_uri(os.getenv("MLFLOW_TRACKING_URI") or "sqlite:///mlflow.db")
     mlflow.set_experiment("floorplan-multitask-unetpp")
 
     start_epoch = 1
@@ -126,6 +127,9 @@ def train_floorplan_multitask(
         print(f"[RESUME] Resuming from Epoch {start_epoch} (Previous Best Score: {best_score*100:.2f}%)")
 
     with mlflow.start_run(run_name=f"multitask_unetpp_{encoder_name}_{epochs}ep") as run:
+        from src.tracking.tags import tag_training_run
+        tag_training_run('floorplan', 'CubiCasa5K', f'UNet++-{encoder_name}-dual-head', img_size,
+                         variant='multitask-crop' if crop_size else 'multitask')
         print(f"[MLFLOW] Started Run ID: {run.info.run_id}")
         mlflow.log_params({
             "model": "MultiTaskFloorplanUNet",

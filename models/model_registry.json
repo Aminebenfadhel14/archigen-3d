@@ -151,6 +151,30 @@
       "role": "fallback_router_onnx",
       "exported_from_checkpoint": "models/saved/floorplan_unetpp/multitask_resnet34_blend_alpha_0_3.pth",
       "exported_from_sha256": "bba5d827e27e8a099cfbca07ec13cc862d2d6f3094574f16bac17b86c5301dc6"
+    },
+    "models\\saved\\facade_v3\\model.json": {
+      "sha256": "012aff07d4c24d9ed7773a0241b77f249c80c31c0b4e15322782781b60e6e72b",
+      "size_bytes": 7632,
+      "size_mb": 0.01,
+      "last_modified": "2026-11-17T15:37:43"
+    },
+    "models\\saved\\facade_v3\\controlnet\\config.json": {
+      "sha256": "8c8708cc36ed6af6a43b14fb6f5f1287c2730b88df686aa665ec22d429ee3cde",
+      "size_bytes": 1333,
+      "size_mb": 0.0,
+      "last_modified": "2026-11-17T15:32:47"
+    },
+    "models\\saved\\facade_v3\\controlnet\\diffusion_pytorch_model.safetensors": {
+      "sha256": "d8365c3c045ee3f4028907bdcbe8a9f9e05aa430f770a94c131595555f4b48ed",
+      "size_bytes": 722600664,
+      "size_mb": 689.13,
+      "last_modified": "2026-11-17T15:37:43"
+    },
+    "models\\saved\\facade_v3\\lora\\facade_lora.safetensors": {
+      "sha256": "88375e863323db4c27fa62c3a54f9ee37a8746fb0f86dbe83ccfaa73662ef17e",
+      "size_bytes": 6414992,
+      "size_mb": 6.12,
+      "last_modified": "2026-11-17T15:32:54"
     }
   },
   "champion_facade": {

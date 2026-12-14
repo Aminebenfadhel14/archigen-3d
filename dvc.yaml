@@ -1,40 +1,54 @@
-# =============================================================================
-# ArchiGen 3D - Reproducible DVC Pipeline Specification
-# Allows full re-execution with: `dvc repro`
-# Satisfies MLOps Criterion: 'Pipeline de preprocessing' (3/3)
-# =============================================================================
-
 stages:
   validate_data:
-    cmd: python src/data/validate_data.py
+    cmd: python src/data/validate_data.py --report outputs/mlops/pix2pix/data-validation.txt
     deps:
       - src/data/validate_data.py
       - data/raw/facades
+    outs:
+      - outputs/mlops/pix2pix/data-validation.txt
 
   train_model:
-    cmd: python src/models/train.py
+    cmd: python src/models/train.py --candidate-dir outputs/mlops/pix2pix
     deps:
       - src/models/train.py
       - src/models/architecture.py
+      - src/models/losses.py
       - src/data/dataset.py
-      - configs/params.yaml
+      - src/utils/metrics.py
+      - src/utils/seed.py
+      - src/tracking/tags.py
       - data/raw/facades
+      - outputs/mlops/pix2pix/data-validation.txt
     params:
       - configs/params.yaml:
-          - training.epochs
-          - training.batch_size
-          - training.lr_g
-          - training.lambda_l1
+          - project
+          - data
+          - model
+          - training
+          - mlflow
     outs:
-      - models/saved/generator_best.pth:
-          cache: true
+      - outputs/mlops/pix2pix/candidate.pth
 
   evaluate_and_export:
-    cmd: python src/models/evaluate.py
+    cmd: >-
+      python src/models/evaluate.py --checkpoint outputs/mlops/pix2pix/candidate.pth
+      --output outputs/mlops/pix2pix/candidate.onnx --metrics outputs/mlops/pix2pix/metrics.json
     deps:
       - src/models/evaluate.py
-      - models/saved/generator_best.pth
+      - src/models/architecture.py
+      - src/data/dataset.py
+      - src/data/validate_data.py
+      - src/utils/metrics.py
       - data/raw/facades
+      - outputs/mlops/pix2pix/candidate.pth
+    params:
+      - configs/params.yaml:
+          - data.raw_dir
+          - data.image_size
+          - model.generator
+          - export.opset_version
     outs:
-      - models/saved/generator.onnx:
-          cache: true
+      - outputs/mlops/pix2pix/candidate.onnx
+    metrics:
+      - outputs/mlops/pix2pix/metrics.json:
+          cache: false

@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import FacadeElevationPreview from './FacadeElevationPreview.jsx';
 import { 
   X, 
   Sparkles, 
@@ -33,6 +34,7 @@ export default function FacadeModal({
   isOpen,
   onClose,
   facadeData,
+  facadeElevation,
   onSwitchStyle,
   isSwitchingStyle = false,
   isApplied = false,
@@ -112,7 +114,7 @@ export default function FacadeModal({
           <div className="flex items-center space-x-4">
             <span className="text-[#1d1d1f]/60">Wall Target:</span>
             <span className="font-bold text-[#1d1d1f] bg-white px-2 py-0.5 rounded border border-[#1d1d1f]/20">
-              {wall_id}
+              {facadeData.side ? `${facadeData.side} elevation` : wall_id}
             </span>
             <span className="text-[#1d1d1f]/60">Dimensions:</span>
             <span className="font-bold text-[#1d1d1f]">
@@ -181,7 +183,7 @@ export default function FacadeModal({
                 </p>
 
                 <div className="relative aspect-square w-full bg-[#0030ff]/10 rounded-lg overflow-hidden border border-[#1d1d1f]/10 flex items-center justify-center p-2">
-                  {sketch_base64 ? (
+                  {facadeData.side && facadeElevation ? <FacadeElevationPreview elevation={facadeElevation} /> : sketch_base64 ? (
                     <img
                       src={sketch_base64}
                       alt="Input Semantic Facade Sketch"
@@ -242,6 +244,8 @@ export default function FacadeModal({
                       <RefreshCw className="w-6 h-6 animate-spin" />
                       <span className="font-mono text-xs">Generating facade preview…</span>
                     </div>
+                  ) : facadeData.side && facadeElevation && texture_base64 ? (
+                    <FacadeElevationPreview elevation={facadeElevation} texture={texture_base64} bounds={facadeData.uv_bounds} />
                   ) : texture_base64 ? (
                     <img
                       src={texture_base64}
@@ -309,7 +313,7 @@ export default function FacadeModal({
         <div className="px-6 py-4 bg-[#e5e0d4] border-t border-[#1d1d1f]/20 flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center space-x-2 text-xs font-mono text-[#1d1d1f]/65">
             <Info className="w-4 h-4 text-[#f0500f]" />
-            <span>{isApplied ? 'Finish applied to this wall.' : 'Apply this finish to the selected exterior wall.'}</span>
+            <span>{isApplied ? 'Finish applied.' : `Apply this finish to the selected exterior ${facadeData.side ? 'side' : 'wall'}.`}</span>
           </div>
 
           <div className="flex items-center space-x-3">
