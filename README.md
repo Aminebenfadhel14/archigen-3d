@@ -314,3 +314,7 @@ Le [dossier du jalon](docs/midterm/README.md) contient les procédures de démon
 - [Pitch PowerPoint modifiable](output/presentation/Pitch_MiParcours_TrackX_ArchiGen3D.pptx)
 
 La copie de travail locale a passé 119 tests Python, 27 tests frontend et le build Vite le 11 novembre 2026. Le numéro de track, les coordonnées institutionnelles demandent confirmation avant dépôt.
+
+## Droits d’auteur et autorisations
+
+Copyright © 2026 Khalil Ayeb. Tous droits réservés sur mes contributions originales. [Demandez mon autorisation écrite](https://github.com/ayebkalil/archigen-3d/issues/new) avant de les réutiliser, sauf si la loi ou une licence existante le permet. Consultez les [conditions de réutilisation](LICENSE).
