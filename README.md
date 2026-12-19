@@ -1,5 +1,9 @@
 # ArchiGen 3D (AI-Powered BIM & Floorplan-to-3D Platform)
 
+**Version maintenue par Medamine Ben Fadhel**
+
+Cette version personnelle est issue de la branche `main` du projet d’équipe ArchiGen 3D. J’ai contribué au développement fullstack et au déploiement. Les crédits de l’équipe et les résultats présentés dans ce README proviennent du projet d’origine.
+
 **New teammate setup:** Git does not contain model binaries. Run
 `python -m pip install dvc`, then `python scripts/models.py pull` and
 `python scripts/models.py check` before starting the backend or Docker.
