@@ -10,7 +10,7 @@ Cette version personnelle est issue de la branche `main` du projet d’équipe A
 See [model setup and distribution audit](docs/model-setup.md) for furniture setup
 and clean-clone verification.
 
-[![CI Pipeline](https://github.com/ayebkalil/archigen-3d/actions/workflows/ci-tests.yml/badge.svg)](https://github.com/ayebkalil/archigen-3d/actions)
+[![CI Pipeline](https://github.com/Aminebenfadhel14/archigen-3d/actions/workflows/ci-tests.yml/badge.svg)](https://github.com/Aminebenfadhel14/archigen-3d/actions)
 [![Python](https://img.shields.io/badge/Python-3.11%20%7C%203.12-blue.svg)](https://www.python.org/)
 [![FastAPI](https://img.shields.io/badge/FastAPI-0.110+-green.svg)](https://fastapi.tiangolo.com/)
 [![React](https://img.shields.io/badge/React-18-cyan.svg)](https://react.dev/)
@@ -255,7 +255,7 @@ Le benchmark sur 50 plans réels (architecturaux, CubiCasa5k, plans externes ; *
 
 ```bash
 # 1. Cloner le projet
-git clone https://github.com/ayebkalil/archigen-3d.git
+git clone https://github.com/Aminebenfadhel14/archigen-3d.git
 cd archigen-3d
 
 # 2. Récupérer et vérifier les poids de production (sans chemin privé)
@@ -266,6 +266,8 @@ python scripts/models.py check
 # 3. Lancer la pile complète (FastAPI + React 18 + Nginx)
 docker compose up --build -d --wait
 ```
+
+DVC télécharge les poids des modèles depuis les [releases du projet d’origine](https://github.com/ayebkalil/archigen-3d/releases/tag/model-weights-v1).
 
 * **Application Web :** `http://localhost:3000`
 * **Documentation Interactive API Swagger :** `http://localhost:8000/docs`

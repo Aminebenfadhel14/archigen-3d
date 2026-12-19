@@ -10,7 +10,7 @@ ROOT = Path(__file__).resolve().parents[1]
 
 def main():
     parser = argparse.ArgumentParser(__doc__)
-    parser.add_argument('--repo', default='https://github.com/ayebkalil/archigen-3d.git')
+    parser.add_argument('--repo', default='https://github.com/Aminebenfadhel14/archigen-3d.git')
     parser.add_argument('--ref', default='main')
     parser.add_argument('--keep', action='store_true')
     parser.add_argument('--profile', choices=['runtime', 'facade512'], default='runtime')
